@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -66,6 +67,67 @@ class WeChatControlTestSuite(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.tmpdir.cleanup()
+
+    def test_group_monitor_keeps_followup_with_correct_speaker_and_shows_knowledge_source(self) -> None:
+        target = "VIP客户群"
+        self.engine.bind_contact(target, role="group", auto_analyze_links_and_media=False)
+        answer = self.engine.kb_save(
+            title="极光版发布安排", body="极光版周五下午五点发布。",
+            kind="faq", keywords=["极光版"],
+        )["entry"]
+        bubbles = [
+            {"direction": "peer", "sender": "小周", "text": "小周: 想问问极光版"},
+            {"direction": "peer", "sender": "小李", "text": "小李: 再催一下青鸟版"},
+            {"direction": "peer", "sender": "小周", "text": "小周: 那什么时候发布？"},
+        ]
+        monitor = self.engine.monitor
+        with patch.object(self.engine.inspector, "list_popout_windows", return_value=[]), \
+             patch.object(monitor, "_capture_live_window", return_value={
+                 "ok": True, "bounds": {}, "ocrPayload": {"elements": [], "splitX": 0}, "snapshotPath": "",
+             }), patch.object(monitor, "_inspect_target_bubbles", return_value={
+                 "checked": True, "matchedTitle": target, "structured": {"bubbles": bubbles},
+             }):
+            result = monitor.poll_once(target_filter=target, auto_reply=False, ignore_human_guard=True)
+        action = result["actions"][-1]
+        self.assertEqual(action["status"], "preview_ready")
+        self.assertNotIn("青鸟版", action["incomingText"])
+        self.assertEqual(action["basis"]["groupSpeaker"], "小周")
+        self.assertTrue(action["basis"]["knowledgeUsedSpeakerContext"])
+        self.assertIn(answer["id"], [ref["id"] for ref in action["basis"]["documentRefs"]])
+        self.assertIn("周五下午五点", action["replyText"])
+
+    def test_voice_preview_synthesizes_approved_text_without_touching_wechat(self) -> None:
+        sent_to_provider = []
+
+        def native(args, timeout, *, stdin=None):
+            if args == ["status"]:
+                return {"audioAttachmentProtocol": 1}
+            self.assertEqual(args[0], "synthesize-voice")
+            sent_to_provider.append(json.loads(stdin))
+            Path(args[-1]).write_bytes(b"\0\0" * 24000)
+            return {"ok": True}
+
+        with patch.dict(os.environ, {"DOUBAO_VOICE_API_KEY": "mock-key"}), \
+             patch.object(self.engine, "_run_native", side_effect=native), \
+             patch.object(self.engine.inspector, "select_session") as nav:
+            result = self.engine.send_voice_attachment("VIP客户群", "我帮你再核对一下 [旺柴]", tone="empathetic")
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["sent"])
+        self.assertTrue(result["audioBase64"])
+        self.assertEqual(sent_to_provider[0]["text"], "我帮你再核对一下")
+        self.assertEqual(sent_to_provider[0]["speed"], -12)
+        self.assertNotIn("mock-key", json.dumps(result))
+        nav.assert_not_called()
+
+    def test_group_banter_and_complaint_use_different_voice_tones(self) -> None:
+        target = "VIP客户群"
+        self.engine.bind_contact(target, role="group")
+        praise = self.engine.preview_smart_reply(target, "小周: 你还挺智能啊", use_llm=False)
+        complaint = self.engine.preview_smart_reply(target, "小李: 我等了三天，想投诉退款", use_llm=False)
+        self.assertEqual(praise["basis"]["replyTone"], "playful")
+        self.assertFalse(praise["needsHumanReview"])
+        self.assertEqual(complaint["basis"]["replyTone"], "empathetic")
+        self.assertTrue(complaint["needsHumanReview"])
 
     # 1. Fail-closed Bot Studio authorization gate & standalone plugin manifests
     def test_studio_authorization_gate_and_plugin_manifest(self) -> None:
@@ -306,7 +368,8 @@ class WeChatControlTestSuite(unittest.TestCase):
 
     # 7. Bound contacts, session target matching, and style/frequency analytics
     def test_contact_binding_and_style_profiler(self) -> None:
-        self.assertTrue(_matches_target("openbot", "Op... 昨天 23:39"))
+        # P0 防串群：2 字省略号前缀已不再允许模糊命中。
+        self.assertFalse(_matches_target("openbot", "Op... 昨天 23:39"))
         self.assertTrue(_matches_target("openbot", "openbot 11:37"))
         self.assertTrue(_matches_target("openbot", "openbot （2）"))
         self.assertTrue(_matches_target("心安", "心安 星期二"))

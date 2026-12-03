@@ -1,0 +1,16 @@
+# Proposal: Open Workflow Plugin Market & Publisher Pack
+
+## 1. Why & Business Problem
+WeChatBot's `AppUseStudio` and `WorkflowAuthorDebugger` enable authoring and running cross-app desktop workflows, while external web platforms such as **WeChat Channels (`channels.weixin.qq.com`)** and **WeChat Official Account (`mp.weixin.qq.com`)** evolve independently and carry heavy automation dependencies (`ego-browser`, `md2wechat`, Playwright-style runners, platform-specific copy/media validators).
+
+Hardcoding every vertical publishing or business workflow directly into the core app bloats the repository, slows iteration, and prevents community users from sharing verified workflows. Users and teams need an **Open Workflow Plugin Market** that supports:
+1. **On-Demand Official & Community Plugins**: Keep core installs lean (`0` plugin workflows pre-installed in clean state) and let users browse, inspect permissions, install, enable/disable, and cleanly uninstall packs such as `wechat-content-publisher` on demand.
+2. **Trust Tiers & Fail-Closed Security**: Explicitly classify plugins as `official`, `community`, or `local`, defend against zip-slip/symlink traversal and checksum tampering (`ZIP_SLIP_BLOCKED`, `SHA256_MISMATCH`), require explicit permission approval before installing plugins with `permissions` or executable `runners` (`PERMISSION_APPROVAL_REQUIRED`), and restrict `plugin_runner` execution strictly to verified enabled plugins (`PLUGIN_RUNNER_DENIED`, `PLUGIN_PERMISSION_DENIED`).
+3. **Self-Service Creator Packaging & Community Submission**: Let any user package their own `AppUseStudio` workflows into a deterministic `.zip` plugin bundle (`permissions: []`), strip machine-specific metadata, generate a `market_packs/index.json`-compatible `catalogEntry` + GitHub submission template, and publish either to a PR against `Harzva/app-use` or a private team registry URL.
+
+## 2. Scope & Success Criteria
+- **OpenSpec & Schema**: `wechatbot.workflow-plugin/1` manifest schema and `wechatbot.plugin-market-index/1` catalog index schema supporting `official`, `community`, and `local` trust tiers.
+- **Core Market Engine (`wechat_control/workflow_market.py`)**: Isolated `<data_dir>/plugins/`, `<data_dir>/plugin_exports/`, `<data_dir>/plugin_market_state.json` (atomic JSON writes via `atomic_write_json`), catalog source management, zip validation, SHA-256 verification, permission gates, atomic upgrades, clean uninstall, and self-service workflow packaging.
+- **AppUseStudio Integration (`wechat_control/app_use_studio.py`)**: Merge enabled plugin workflows read-only into `list_workflows()`, resolve plugin workflows transparently in `run_workflow()` / `export_workflow_as_skill()` / `export_sop_to_kb()`, block direct `delete_workflow()` on plugin templates, and execute `action == "plugin_runner"` in `shadow`, `prepublish`, and `live` modes with `workflow_idempotency_ledger` deduplication.
+- **Full Surface Integration**: `engine.py` methods, `mcp_server.py` MCP `market_*` tools + HTTP `/api/market/*` routes, `cli.py` `market` subcommands, and `#tab-appuse` Web Console UI.
+- **Official Seed Pack**: `wechat-content-publisher` (`trustTier: "official"`) providing 5 parameterized workflows and 2 Node ESM runners (`channels_runner.mjs`, `mp_runner.mjs`) built into `market_packs/dist/` + `market_packs/index.json`.

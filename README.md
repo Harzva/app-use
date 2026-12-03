@@ -129,6 +129,25 @@ WECHAT_BOT_DATA_DIR = "/Users/<your-user>/Library/Application Support/WeChatBot"
 
 ---
 
+## 企业微信智能机器人
+
+在企业微信创建 API 模式智能机器人，选择「使用长连接」，然后将它加入一个内部测试群。WeChatBot 使用企业微信官方 SDK 接收发给机器人的文本消息，将回复送回原群。回复复用 WeChatBot 的人设、情绪措辞和允许对外使用的知识条目。每个群、每位发送人的最近对话单独保存在内存中。
+
+```bash
+python3 -m pip install '.[wecom]'
+wechat-bot wecom-bot pair
+wechat-bot wecom-bot status
+wechat-bot wecom-bot listen --observe --match-text '企微连通测试123'
+```
+
+使用手机企业微信扫描 `pair` 打开的官方页面并确认新建测试机器人。如已有测试机器人的 Bot ID 和 Secret，可改用 `configure` 在终端隐藏输入，或通过环境变量 `WECOM_BOT_ID` 和 `WECOM_BOT_SECRET` 提供。观察模式只报告收到回调的群 ID。在测试群 @ 机器人发送同样的验证文字，从输出的 `group_message_observed` 复制群 ID，然后停止观察进程。
+
+```bash
+wechat-bot wecom-bot listen --chat-id '<群 ID>' --bot-name '<机器人显示名称>'
+```
+
+回复模式需要 WeChatBot 的 `send_text_live` 授权。默认使用本地知识库和话术。需要配置模型生成回复时，添加 `--use-llm`。终端的 `connected` 表示企微已认证，`reply_acknowledged` 表示企微接口确认回复。群里实际可见的结果以客户端为准。
+
 ## 目录结构
 
 - `wechat_control/app_use_meta_algo.py`：5 大 Meta-RPA 泛化算法、三级风控引擎、`AntiRiskPacer`、`ConcurrencyLaneTracker`

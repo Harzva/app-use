@@ -1,0 +1,67 @@
+{
+  "schema": "wechatbot.plugin-index/1",
+  "generatedAt": "2026-11-28T09:02:52.612185Z",
+  "registryName": "WeChatBot Official & Community Workflow Plugin Registry",
+  "pluginCount": 1,
+  "plugins": [
+    {
+      "id": "wechat-content-publisher",
+      "name": "微信内容发布包（视频号 + 公众号）",
+      "version": "1.0.0",
+      "description": "面向微信视频号与公众号的按需内容发布插件：支持视频号短视频/图文发布与评论发布、公众号长文（优先 md2wechat API 草稿同步，无 API 凭据时回退 ego-browser）与图片/贴图发布，内置文案合规自检、影子预演与防绕过扫码人工门禁。",
+      "author": "WeChatBot Official",
+      "category": "content-publishing",
+      "trustTier": "official",
+      "tags": [
+        "wechat",
+        "channels",
+        "mp",
+        "content-publishing",
+        "ego-browser",
+        "md2wechat"
+      ],
+      "permissions": [
+        "ego_browser:channels.weixin.qq.com",
+        "ego_browser:mp.weixin.qq.com",
+        "cli:md2wechat"
+      ],
+      "runners": [
+        "channels_runner",
+        "mp_runner"
+      ],
+      "workflowCount": 5,
+      "workflows": [
+        {
+          "id": "wf-wechat-channels-publish-video",
+          "name": "视频号发布短视频",
+          "file": "workflows/channels-publish-video.json"
+        },
+        {
+          "id": "wf-wechat-channels-publish-images",
+          "name": "视频号发布图文",
+          "file": "workflows/channels-publish-images.json"
+        },
+        {
+          "id": "wf-wechat-channels-post-comment",
+          "name": "视频号发表作品评论",
+          "file": "workflows/channels-post-comment.json"
+        },
+        {
+          "id": "wf-wechat-mp-publish-article",
+          "name": "公众号发布长文",
+          "file": "workflows/mp-publish-article.json"
+        },
+        {
+          "id": "wf-wechat-mp-publish-pictures",
+          "name": "公众号发布图片/贴图消息",
+          "file": "workflows/mp-publish-pictures.json"
+        }
+      ],
+      "homepage": "https://github.com/Harzva/app-use",
+      "repository": "https://github.com/Harzva/app-use",
+      "downloadUrl": "dist/wechat-content-publisher-1.0.0.zip",
+      "sha256": "56dfd3e0b3244485502adc5d5799d29fa732f136b473addf71a7adac44ff8a90",
+      "sizeBytes": 23947
+    }
+  ]
+}

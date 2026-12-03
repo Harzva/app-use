@@ -1,0 +1,89 @@
+{
+  "id": "wf-wechat-channels-publish-images",
+  "version": 1,
+  "name": "视频号发布图文",
+  "goal": "将多张本地图片上传至微信视频号创作者平台图文发布页，填写短标题、正文描述与话题标签，先经校验与预览截图再由人工确认发表。",
+  "summary": "视频号图文发布流程：图片文件与文案合规自检 -> ego-browser 切换到图文上传并填写 -> 人工门禁确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "微信视频号创作者平台",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "imagePaths",
+      "label": "图片路径列表",
+      "defaultValue": "",
+      "required": true,
+      "description": "多张本地图片路径，支持 JSON 数组或逗号/换行分隔"
+    },
+    {
+      "name": "shortTitle",
+      "label": "图文短标题 (6-16字)",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向观众的 6-16 字短标题"
+    },
+    {
+      "name": "description",
+      "label": "图文描述正文",
+      "defaultValue": "",
+      "required": false,
+      "description": "面向观众的正文说明"
+    },
+    {
+      "name": "hashtags",
+      "label": "话题标签",
+      "defaultValue": "",
+      "required": false,
+      "description": "话题标签（如 #日常分享 #实用技巧）"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认实发 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅停留在发表前预览态并截图；设为 true 才点击发表"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 ego_browser:channels.weixin.qq.com",
+    "所有图片文件存在且格式为 PNG/JPG/WEBP"
+  ],
+  "safetyGates": [
+    "shadow 模式仅做本地图片存在性与文案合规校验，不启动浏览器",
+    "confirmLive 默认为 false（prepublish 模式），只填写与截图，绝不点击发表",
+    "遇到扫码或安全验证立即 handOff 给人工处理"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行视频号图文发布 Runner",
+      "description": "校验图片列表与文案规范，并在 prepublish/live 模式下经 ego-browser 上传图片并填写表单。",
+      "runner": "channels_runner",
+      "command": "publish-images",
+      "mutating": true,
+      "params": {
+        "imagePaths": "{{imagePaths}}",
+        "shortTitle": "{{shortTitle}}",
+        "description": "{{description}}",
+        "hashtags": "{{hashtags}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验视频号图文预览",
+      "description": "查看上传图片顺序与标题文案截图；确认后再设 confirmLive=true 实发。",
+      "message": "请核对视频号图文上传截图。confirmLive=false 未点击发表，确认后可设 confirmLive=true 正式发布。"
+    }
+  ],
+  "verification": "channels_runner 返回 ok=true 且图片与文案校验通过，prepublish/live 均保存有效截图。"
+}

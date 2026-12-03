@@ -10,22 +10,23 @@
 
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { execFile, execFileSync, spawn } = require('node:child_process');
 const execFileAsync = promisify(execFile);
 
-const ASAR = process.env.BOT_STUDIO_ASAR_PATH || '/Users/mac/Applications/Bot Studio.app/Contents/Resources/app.asar';
-const OPENBOT_DIR = process.env.BOT_STUDIO_USER_DATA_DIR || '/Users/mac/Library/Application Support/openbot';
-const DEFAULT_DATA_DIR = process.env.WECHAT_BOT_DATA_DIR || '/Users/mac/Library/Application Support/WeChatBot';
+const HOME_DIR = os.homedir();
+const ASAR = process.env.BOT_STUDIO_ASAR_PATH || path.join(HOME_DIR, 'Applications', 'Bot Studio.app', 'Contents', 'Resources', 'app.asar');
+const OPENBOT_DIR = process.env.BOT_STUDIO_USER_DATA_DIR || path.join(HOME_DIR, 'Library', 'Application Support', 'openbot');
+const DEFAULT_DATA_DIR = process.env.WECHAT_BOT_DATA_DIR || path.join(HOME_DIR, 'Library', 'Application Support', 'WeChatBot');
 const AUDIO_BRIDGE = path.join(ASAR, '..', 'app.asar.unpacked', 'native', 'app-audio-bridge');
 
 function resolveVisionAx() {
   const candidates = [
     process.env.WECHAT_VISION_AX_BIN,
     path.resolve(__dirname, 'wechat-vision-ax'),
-    '/Users/mac/Applications/WeChat Bot.app/Contents/MacOS/wechat-vision-ax',
-    '/Volumes/SanDisk/Builds/WeChatBot/draft-status.cUlVkiJS/source/bin/wechat-vision-ax'
+    path.join(HOME_DIR, 'Applications', 'WeChat Bot.app', 'Contents', 'MacOS', 'wechat-vision-ax')
   ].filter(Boolean);
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -82,7 +83,7 @@ function runVisionJson(cmdArgs, timeoutMs = 6000) {
     const raw = execFileSync(visionBin, cmdArgs, {
       encoding: 'utf8',
       timeout: timeoutMs,
-      env: { ...process.env, HOME: '/Users/mac' }
+      env: { ...process.env, HOME: process.env.HOME || HOME_DIR }
     });
     return JSON.parse(String(raw || '{}').trim() || '{}');
   } catch (err) {
@@ -95,7 +96,7 @@ async function runVisionJsonAsync(cmdArgs, timeoutMs = 10000) {
     const { stdout } = await execFileAsync(visionBin, cmdArgs, {
       encoding: 'utf8',
       timeout: timeoutMs,
-      env: { ...process.env, HOME: '/Users/mac' }
+      env: { ...process.env, HOME: process.env.HOME || HOME_DIR }
     });
     return JSON.parse(String(stdout || '{}').trim() || '{}');
   } catch (err) {

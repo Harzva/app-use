@@ -17,6 +17,7 @@ import hmac
 import importlib.util
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -35,7 +36,32 @@ from .douyin_wechat_bridge import (
 )
 from .io_utils import atomic_write_json
 
-REAL_USER_HOME = Path("/Users/mac") if Path("/Users/mac").is_dir() else Path.home()
+def _real_user_home() -> Path:
+    """Resolve the UID's real home directory without hardcoding any username."""
+    try:
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        if pw_dir:
+            return Path(pw_dir)
+    except Exception:
+        pass
+    return Path.home()
+
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_EXTRA_APPS_DIR = Path(os.environ.get("WECHAT_EXTRA_APPS_DIR") or (_REPO_ROOT.parent / "Applications"))
+
+
+def _app_search_paths(*names: str, prefer_extra: bool = False, include_user_apps: bool = True) -> List[str]:
+    """Build standard macOS app search paths across /Applications, sibling Applications, and ~/Applications."""
+    system_paths = [f"/Applications/{name}" for name in names]
+    extra_paths = [str(_EXTRA_APPS_DIR / name) for name in names]
+    user_paths = [str(REAL_USER_HOME / "Applications" / name) for name in names[:1]] if include_user_apps else []
+    if prefer_extra:
+        return extra_paths + system_paths + user_paths
+    return system_paths + extra_paths + user_paths
+
+
+REAL_USER_HOME = _real_user_home()
 EGO_BROWSER_BIN = REAL_USER_HOME / ".local" / "bin" / "ego-browser"
 XHS_PUBLISHER_BIN = REAL_USER_HOME / ".local" / "bin" / "xhs-publisher"
 
@@ -78,13 +104,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "enterprise_im",
         "priority": 1,
         "bundleIds": ["com.bytedance.macos.feishu", "com.electron.lark"],
-        "appPaths": [
-            "/Applications/Lark.app",
-            "/Applications/Feishu.app",
-            "/Volumes/SanDisk/Applications/Lark.app",
-            "/Volumes/SanDisk/Applications/Feishu.app",
-            str(REAL_USER_HOME / "Applications/Lark.app"),
-        ],
+        "appPaths": _app_search_paths("Lark.app", "Feishu.app"),
         "webUrls": {
             "home": "https://www.feishu.cn/messenger/",
             "im": "https://www.feishu.cn/messenger/",
@@ -106,13 +126,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "enterprise_im",
         "priority": 2,
         "bundleIds": ["com.alibaba.DingTalkMac"],
-        "appPaths": [
-            "/Volumes/SanDisk/Applications/DingTalk.app",
-            "/Volumes/SanDisk/Applications/钉钉.app",
-            "/Applications/DingTalk.app",
-            "/Applications/钉钉.app",
-            str(REAL_USER_HOME / "Applications/DingTalk.app"),
-        ],
+        "appPaths": _app_search_paths("DingTalk.app", "钉钉.app", prefer_extra=True),
         "webUrls": {
             "home": "https://im.dingtalk.com/",
             "im": "https://im.dingtalk.com/",
@@ -134,12 +148,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "social_leadgen",
         "priority": 3,
         "bundleIds": ["com.xingin.xhs"],
-        "appPaths": [
-            "/Applications/小红书.app",
-            "/Applications/REDnote.app",
-            "/Volumes/SanDisk/Applications/小红书.app",
-            str(REAL_USER_HOME / "Applications/小红书.app"),
-        ],
+        "appPaths": _app_search_paths("小红书.app", "REDnote.app"),
         "webUrls": {
             "home": "https://www.xiaohongshu.com/explore",
             "im": "https://www.xiaohongshu.com/notification",
@@ -161,13 +170,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "social_leadgen",
         "priority": 4,
         "bundleIds": ["com.bytedance.douyin.desktop"],
-        "appPaths": [
-            "/Applications/抖音.app",
-            "/Applications/Douyin.app",
-            "/Volumes/SanDisk/Applications/抖音.app",
-            "/Volumes/SanDisk/Applications/Douyin.app",
-            str(REAL_USER_HOME / "Applications/抖音.app"),
-        ],
+        "appPaths": _app_search_paths("抖音.app", "Douyin.app"),
         "webUrls": {
             "home": "https://www.douyin.com/",
             "im": "https://creator.douyin.com/creator-micro/data/following/chat",
@@ -190,7 +193,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "private_domain",
         "priority": 5,
         "bundleIds": ["com.tencent.xinWeChat"],
-        "appPaths": ["/Applications/WeChat.app", "/Volumes/SanDisk/Applications/WeChat.app"],
+        "appPaths": _app_search_paths("WeChat.app", include_user_apps=False),
         "webUrls": {},
         "electronAx": False,
         "supportsRpa": True,
@@ -207,12 +210,7 @@ CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "category": "private_domain",
         "priority": 6,
         "bundleIds": ["com.tencent.WeWorkMac"],
-        "appPaths": [
-            "/Volumes/SanDisk/Applications/企业微信.app",
-            "/Volumes/SanDisk/Applications/WeCom.app",
-            "/Applications/企业微信.app",
-            "/Applications/WeCom.app",
-        ],
+        "appPaths": _app_search_paths("企业微信.app", "WeCom.app", prefer_extra=True, include_user_apps=False),
         "webUrls": {},
         "electronAx": False,
         "supportsRpa": True,
@@ -285,7 +283,7 @@ OPEN_SOURCE_CHANNEL_STACKS: Dict[str, List[Dict[str, str]]] = {
         {
             "repo": "Local xhs-publisher CLI",
             "role": "Installed Local Anti-Ban Guard",
-            "note": "本机已集成 /Users/mac/.local/bin/xhs-publisher（夜间门禁、配额台账、文案审计）",
+            "note": "本机已集成 ~/.local/bin/xhs-publisher（夜间门禁、配额台账、文案审计）",
         },
     ],
     "douyin": [
@@ -624,7 +622,7 @@ class DingTalkOpenSourceBridge:
 
 
 class XiaohongshuPublisherBridge:
-    """Read-only & copy-audit bridge to local `/Users/mac/.local/bin/xhs-publisher`."""
+    """Read-only & copy-audit bridge to local `~/.local/bin/xhs-publisher`."""
 
     def __init__(self, binary_path: Path = XHS_PUBLISHER_BIN) -> None:
         self.binary_path = Path(binary_path)
@@ -676,7 +674,7 @@ class XiaohongshuPublisherBridge:
 
 
 class EgoBrowserSocialBridge:
-    """Safe web/creator-center RPA over local `/Users/mac/.local/bin/ego-browser` (logged-in Ego Lite)."""
+    """Safe web/creator-center RPA over local `~/.local/bin/ego-browser` (logged-in Ego Lite)."""
 
     TASK_SPACE_NAME = "omni-channel-rpa"
 
@@ -1297,7 +1295,12 @@ class OmniChannelHub:
             if config_path
             else (engine.plugin_root / "logs" / "omni_auth_state.json")
         )
-        self.verify_dir = Path("/Volumes/SanDisk/Builds/WeChatBot/omni-verify") if Path("/Volumes/SanDisk/Builds").exists() else (engine.plugin_root / "logs" / "omni-verify")
+        builds_dir = Path(os.environ.get("WECHAT_BUILDS_DIR") or (_REPO_ROOT.parent / "Builds"))
+        self.verify_dir = (
+            Path(os.environ["WECHAT_OMNI_VERIFY_DIR"])
+            if os.environ.get("WECHAT_OMNI_VERIFY_DIR")
+            else (builds_dir / "WeChatBot" / "omni-verify" if builds_dir.exists() else (engine.plugin_root / "logs" / "omni-verify"))
+        )
         self.feishu_bridge = FeishuOpenSourceBridge(http_requester=http_requester)
         self.dingtalk_bridge = DingTalkOpenSourceBridge(http_requester=http_requester)
         self.xhs_publisher = XiaohongshuPublisherBridge()

@@ -41,6 +41,31 @@ class GroupNotAllowedError(SafetyViolationError):
     """Raised when sending to a target not present in the configured allowlist."""
 
 
+class SystemAccountBlockedError(SafetyViolationError):
+    """Raised when a WeChat system/service account is used as a send target."""
+
+
+SYSTEM_ACCOUNT_TOKENS = (
+    "微信团队",
+    "服务通知",
+    "订阅号消息",
+    "订阅号",
+    "微信支付",
+    "微信运动",
+)
+
+
+def is_system_account(target: str) -> bool:
+    """Identify official/system chats that must never receive RPA writes."""
+    raw = str(target or "").strip()
+    if not raw:
+        return False
+    norm = normalize_chat_name(raw).casefold()
+    if norm.startswith("gh_") or norm.startswith("weixin://"):
+        return True
+    return any(token in norm for token in SYSTEM_ACCOUNT_TOKENS)
+
+
 def normalize_chat_name(name: str) -> str:
     """Normalize WeChat session/group titles by stripping trailing member count ` (N)`."""
     if not name:
@@ -79,10 +104,15 @@ class ReadbackVerifier:
 class OutgoingMessageRegistry:
     """Thread-safe deduplication registry to block duplicate sends within a time window."""
 
+    UNCONFIRMED_TTL_SECONDS = 300.0
+
     def __init__(self, dedup_window_seconds: float = 120.0) -> None:
         self.dedup_window_seconds = float(dedup_window_seconds)
         self._lock = threading.Lock()
         self._records: Dict[str, float] = {}
+        # Native timeout / post-submit unknown state: hold the key for an
+        # independent 300s window so a duplicate send cannot slip through.
+        self._unconfirmed: Dict[str, float] = {}
 
     @staticmethod
     def fingerprint(target: str, text: str) -> str:
@@ -103,6 +133,11 @@ class OutgoingMessageRegistry:
         ts = time.monotonic() if now_ts is None else now_ts
         fp = self.fingerprint(target, text)
         with self._lock:
+            unconfirmed_expiry = self._unconfirmed.get(fp)
+            if unconfirmed_expiry is not None:
+                if unconfirmed_expiry > ts:
+                    return False, fp, round(unconfirmed_expiry - ts, 3)
+                del self._unconfirmed[fp]
             expired = [
                 k for k, prev in self._records.items()
                 if ts - prev >= self.dedup_window_seconds
@@ -125,11 +160,41 @@ class OutgoingMessageRegistry:
             self._records[fp] = ts
         return fp
 
-    def rollback(self, target_or_fp: str, text: Optional[str] = None) -> bool:
-        """Roll back an unconfirmed dedup reservation so an interrupted send can retry immediately."""
+    def mark_unconfirmed(
+        self,
+        target_or_fp: str,
+        text: Optional[str] = None,
+        *,
+        ttl_seconds: Optional[float] = None,
+        now_ts: Optional[float] = None,
+    ) -> str:
+        """Hold the dedup key for an independent 300s TTL after an unknown send state."""
+        fp = self.fingerprint(target_or_fp, text) if text is not None else str(target_or_fp or "")
+        ts = time.monotonic() if now_ts is None else now_ts
+        ttl = self.UNCONFIRMED_TTL_SECONDS if ttl_seconds is None else max(0.0, float(ttl_seconds))
+        with self._lock:
+            self._unconfirmed[fp] = ts + ttl
+            self._records[fp] = ts
+        return fp
+
+    def is_unconfirmed(self, target_or_fp: str, text: Optional[str] = None) -> bool:
         fp = self.fingerprint(target_or_fp, text) if text is not None else str(target_or_fp or "")
         with self._lock:
-            return self._records.pop(fp, None) is not None
+            expiry = self._unconfirmed.get(fp)
+            if expiry is None:
+                return False
+            if expiry <= time.monotonic():
+                del self._unconfirmed[fp]
+                return False
+            return True
+
+    def rollback(self, target_or_fp: str, text: Optional[str] = None) -> bool:
+        """Roll back a dedup reservation (including unconfirmed holds) so a send can retry."""
+        fp = self.fingerprint(target_or_fp, text) if text is not None else str(target_or_fp or "")
+        with self._lock:
+            removed = self._records.pop(fp, None) is not None
+            self._unconfirmed.pop(fp, None)
+            return removed
 
 
 class GroupAllowlistGuard:
@@ -146,6 +211,8 @@ class GroupAllowlistGuard:
         return bool(self._normalized)
 
     def is_allowed(self, target: str) -> bool:
+        if is_system_account(target):
+            return False
         if not self._normalized:
             return True
         if not target or not target.strip():

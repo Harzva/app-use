@@ -460,6 +460,428 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
       margin-bottom: 10px;
     }
 
+    /* 🧩 Workflow Plugin Market inside #tab-appuse */
+    .btn-ghost {
+      background: transparent !important;
+      color: var(--text-secondary) !important;
+      border: 1px solid var(--border) !important;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover {
+      background: var(--surface-soft) !important;
+      color: var(--text) !important;
+      border-color: var(--border-strong) !important;
+    }
+    .mkt-shell-card {
+      padding: 13px 16px;
+      border: 1px solid var(--border);
+    }
+    .mkt-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .mkt-panel-body {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .mkt-panel-body[hidden] {
+      display: none !important;
+    }
+    .mkt-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .mkt-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+      gap: 12px;
+    }
+    .mkt-shell-card .btn-solid,
+    #mktPermDialog .btn-solid,
+    #mktPackagerDialog .btn-solid {
+      background: var(--primary) !important;
+      color: var(--primary-fg) !important;
+      border: 1px solid var(--primary) !important;
+    }
+    .mkt-shell-card .btn-solid:hover,
+    #mktPermDialog .btn-solid:hover,
+    #mktPackagerDialog .btn-solid:hover {
+      background: var(--primary-hover) !important;
+    }
+    .mkt-card {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 9px;
+      transition: border-color 0.15s ease;
+    }
+    .mkt-card.is-highlighted {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-soft);
+    }
+    .mkt-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mkt-card-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.35;
+    }
+    .mkt-badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+    .mkt-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .mkt-pill-sm {
+      font-size: 11px !important;
+      padding: 2px 8px !important;
+    }
+    .mkt-card-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .mkt-card-meta {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .mkt-card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .mkt-source-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .mkt-warn-banner {
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: var(--vip-soft);
+      border: 1px solid rgba(217, 119, 6, 0.35);
+      color: var(--vip);
+      font-size: 12px;
+      margin-bottom: 10px;
+    }
+    .mkt-pkg-wf-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 170px;
+      overflow-y: auto;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-soft);
+    }
+    .mkt-pkg-wf-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .mkt-pkg-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 680px) {
+      .mkt-pkg-grid { grid-template-columns: 1fr; }
+      .mkt-grid { grid-template-columns: 1fr; }
+    }
+
+    /* 📋 填写业务信息：原生 <dialog> 问卷（遵循 dialog / prevent-page-scroll / :user-invalid 规范） */
+    .bs-top-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      margin-left: 4px;
+      background: rgba(255, 255, 255, 0.24);
+      color: inherit;
+    }
+    .bs-top-badge.is-done {
+      background: rgba(16, 185, 129, 0.22);
+      color: #ecfdf5;
+    }
+    dialog.bs-dialog {
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 0;
+      width: min(820px, 94vw);
+      max-height: 88vh;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+      margin: auto;
+    }
+    dialog.bs-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    dialog.bs-dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog.bs-dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(3px);
+    }
+    .bs-dialog-head {
+      padding: 14px 18px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .bs-dialog-head h1 {
+      margin: 0;
+      font-size: 17px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    .bs-progress-wrap {
+      padding: 8px 18px;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .bs-progress-track {
+      flex: 1;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+    .bs-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #07c160, #10b981);
+      transition: width 0.2s ease;
+    }
+    .bs-form {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      flex: 1;
+    }
+    .bs-dialog-body {
+      padding: 14px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overscroll-behavior: contain;
+    }
+    .bs-section {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: var(--surface-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .bs-section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .bs-section-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .bs-req-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(220, 38, 38, 0.11);
+      color: #b91c1c;
+      border: 1px solid rgba(220, 38, 38, 0.26);
+    }
+    .bs-opt-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(22, 119, 255, 0.08);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .bs-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 640px) {
+      .bs-grid-2 { grid-template-columns: 1fr; }
+    }
+    .bs-field {
+      display: flex;
+      flex-direction: column;
+    }
+    .bs-field > label,
+    .bs-field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bs-hint {
+      display: block;
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .bs-error-msg {
+      display: none;
+      font-size: 11.5px;
+      color: #b91c1c;
+      margin-top: 3px;
+    }
+    :is(.bs-form input, .bs-form textarea, .bs-form select):is(:user-invalid, .user-invalid-fallback) {
+      border-color: #d93025;
+      background-color: rgba(254, 226, 226, 0.35);
+    }
+    :is(.bs-form input, .bs-form textarea, .bs-form select):is(:user-invalid, .user-invalid-fallback) + .bs-error-msg {
+      display: block;
+    }
+    :is(.bs-form input[required], .bs-form textarea[required]):user-valid {
+      border-color: #16a34a;
+    }
+    .bs-chip-pool {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .bs-chip-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .bs-chip-btn:hover {
+      border-color: rgba(7, 193, 96, 0.55);
+      color: var(--text);
+    }
+    .bs-chip-btn.is-active {
+      background: rgba(7, 193, 96, 0.13);
+      border-color: #07c160;
+      color: #047857;
+      font-weight: 600;
+    }
+    .bs-tone-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 640px) {
+      .bs-tone-grid { grid-template-columns: 1fr; }
+    }
+    .bs-radio-card {
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: var(--surface);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .bs-radio-card:has(input:checked),
+    .bs-radio-card.is-selected {
+      border-color: #07c160;
+      background: rgba(7, 193, 96, 0.08);
+    }
+    .bs-dialog-foot {
+      padding: 11px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .bs-sync-banner {
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      background: rgba(16, 185, 129, 0.09);
+      color: #065f46;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
     /* Magpie Multi-Provider & Model Grid */
     .provider-grid {
       display: grid;
@@ -1873,7 +2295,12 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
       color: var(--text); background: var(--surface);
       border: 1px solid var(--work-divider); border-radius: 8px;
     }
-    #confirmSendDialog::backdrop { background: rgb(0 0 0 / 50%); }
+    #confirmSendDialog:modal { overscroll-behavior: contain; }
+    #confirmSendDialog::backdrop {
+      background: rgb(0 0 0 / 50%);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
     .send-confirm-form h2 { margin: 0; font-size: 17px; }
     .send-confirm-form p { color: var(--work-muted); overflow-wrap: anywhere; }
     #confirmSendExcerpt {
@@ -3247,7 +3674,8 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
           <button type="button" id="homeRetry" class="btn-outline sm" onclick="loadOverview(true)" hidden>重连</button>
         </div>
         <div class="tb-right">
-          <button type="button" id="topOnboardingWizardBtn" class="btn-solid sm" onclick="openOnboardingWizard()" title="4 步零配置快速训练向导：设身份 → 扫记录 → 审草稿 → 模拟试跑">✨ 快速训练向导</button>
+          <button type="button" id="topBusinessSurveyBtn" class="btn-solid sm" onclick="openBusinessSurveyModal()" title="2 分钟填写业务信息调查问卷，可选/必填一键自动配置企业、产品、话术与红线">📋 填写业务信息<span id="topBusinessSurveyBadge" class="bs-top-badge">待填</span></button>
+          <button type="button" id="topOnboardingWizardBtn" class="btn-outline sm" onclick="openOnboardingWizard()" title="4 步零配置快速训练向导：设身份 → 扫记录 → 审草稿 → 模拟试跑">✨ 快速训练向导</button>
           <button type="button" id="topUserGuideBtn" class="btn-outline sm" onclick="openUserGuideModal()" title="打开微信客服使用手册（含权限、快速训练、# 指令与打分指南）">📖 使用手册</button>
           <button type="button" id="topSettingsBtn" class="btn-outline sm" onclick="openSettingsModal()" title="打开 BotStudio 风格统一设置中心（模型、回复策略、防抢鼠标、权限与窗口）">⚙️ 设置</button>
           <details class="topbar-more" id="topbarMore">
@@ -3342,6 +3770,10 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
         </div>
 
         <div id="wizardStepPanel1">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; border-radius:10px; background:rgba(7,193,96,0.08); border:1px solid rgba(7,193,96,0.28); margin-bottom:10px; font-size:12px;">
+            <span>💡 想一步填齐品牌、产品、风格、红线和话术？可直接打开业务信息调查问卷。</span>
+            <button type="button" class="btn-outline sm" onclick="hideOnboardingWizard(); openBusinessSurveyModal();">📋 改用调查问卷一键填写</button>
+          </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
             <div>
               <label style="font-size:12px; font-weight:600;">你的称呼 / 主账号名</label>
@@ -3441,6 +3873,221 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
     </div>
+
+    <!-- 📋 业务信息调查问卷 Native <dialog> -->
+    <dialog id="businessSurveyDialog" class="bs-dialog" closedby="any" aria-labelledby="bsDialogTitle">
+      <div class="bs-dialog-head">
+        <div>
+          <h1 id="bsDialogTitle">📋 填写业务信息（2 分钟调查问卷 · 一键配齐 AI 销售助手）</h1>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">只需填清 5 个<span class="bs-req-tag" style="margin:0 3px;">必填</span>项，其余均为<span class="bs-opt-tag" style="margin:0 3px;">选填</span>（多点选少打字），保存后自动写入品牌档案、知识库、风格红线与引流话术。</div>
+        </div>
+        <button type="button" class="btn-outline sm" onclick="closeBusinessSurveyModal()">关闭</button>
+      </div>
+      <div class="bs-progress-wrap">
+        <span style="font-size:12px; font-weight:600; white-space:nowrap;" id="bsCompletionText">完成度：0%（必填 0/5 · 选填 0/9）</span>
+        <div class="bs-progress-track" aria-hidden="true">
+          <div class="bs-progress-fill" id="bsCompletionBar"></div>
+        </div>
+        <span class="pill" id="bsStatusPill" style="font-size:11px;">待填写</span>
+      </div>
+      <form id="businessSurveyForm" class="bs-form" novalidate onsubmit="submitBusinessSurveyForm(event)">
+        <div class="bs-dialog-body">
+          <div id="bsSyncBanner" class="bs-sync-banner" hidden></div>
+
+          <!-- 区块 1 · 你是谁、做什么生意 -->
+          <section class="bs-section" aria-label="基本业务档案">
+            <div class="bs-section-head">
+              <div class="bs-section-title">1 · 你是谁、做什么生意</div>
+              <span class="bs-req-tag">本组含必填项</span>
+            </div>
+            <div class="bs-grid-2">
+              <div class="bs-field">
+                <label for="bsBusinessName">企业 / 品牌名称 <span class="bs-req-tag">必填</span></label>
+                <span id="bsBusinessName-hint" class="bs-hint">AI 自报家门和写方案时使用的公司或门店名称</span>
+                <input
+                  type="text"
+                  id="bsBusinessName"
+                  name="businessName"
+                  class="input"
+                  required
+                  autofocus
+                  placeholder="例如：星河定制家居"
+                  aria-describedby="bsBusinessName-hint"
+                  data-error="bsBusinessName-error"
+                  oninput="updateBusinessSurveyProgress()"
+                />
+                <div id="bsBusinessName-error" class="bs-error-msg"><span role="img" aria-label="错误">❌</span> 请填写企业或品牌名称，方便 AI 对客户自报家门。</div>
+              </div>
+              <div class="bs-field">
+                <label for="bsOwnerName">顾问 / 主账号称呼 <span class="bs-req-tag">必填</span></label>
+                <span id="bsOwnerName-hint" class="bs-hint">客户习惯怎么称呼你，也用于分辨历史聊天哪句是你发的</span>
+                <input
+                  type="text"
+                  id="bsOwnerName"
+                  name="ownerName"
+                  class="input"
+                  required
+                  placeholder="例如：陈经理 / 安晓心"
+                  aria-describedby="bsOwnerName-hint"
+                  data-error="bsOwnerName-error"
+                  oninput="updateBusinessSurveyProgress()"
+                />
+                <div id="bsOwnerName-error" class="bs-error-msg"><span role="img" aria-label="错误">❌</span> 请填写你在客户面前的称呼（如陈经理）。</div>
+              </div>
+            </div>
+
+            <div class="bs-field">
+              <label for="bsIndustryCategory">所属行业 <span class="bs-req-tag">必填</span></label>
+              <span id="bsIndustryCategory-hint" class="bs-hint">可直接点击常见行业，或在下方输入你的细分行业</span>
+              <div id="bsIndustryChips" class="bs-chip-pool"></div>
+              <input
+                type="text"
+                id="bsIndustryCategory"
+                name="industryCategory"
+                class="input"
+                required
+                placeholder="点击上方标签快选，或输入自定义行业（如：汽车美容 / 法律咨询）"
+                aria-describedby="bsIndustryCategory-hint"
+                data-error="bsIndustryCategory-error"
+                oninput="syncBusinessSurveyIndustryChipState(); updateBusinessSurveyProgress()"
+              />
+              <div id="bsIndustryCategory-error" class="bs-error-msg"><span role="img" aria-label="错误">❌</span> 请点选或输入所属行业。</div>
+            </div>
+
+            <div class="bs-field">
+              <label for="bsProductSummary">一句话主营业务与核心产品 <span class="bs-req-tag">必填</span></label>
+              <span id="bsProductSummary-hint" class="bs-hint">说清“给谁解决什么问题”，AI 回复才不会说空话</span>
+              <textarea
+                id="bsProductSummary"
+                name="productSummary"
+                class="input"
+                rows="2"
+                required
+                placeholder="例如：专注全屋 ENF 级环保实木定制，提供免费上门量尺、出 3D 效果图和透明投影计价"
+                aria-describedby="bsProductSummary-hint"
+                data-error="bsProductSummary-error"
+                oninput="updateBusinessSurveyProgress()"
+              ></textarea>
+              <div id="bsProductSummary-error" class="bs-error-msg"><span role="img" aria-label="错误">❌</span> 请简单描述你们主营的产品或服务内容。</div>
+            </div>
+
+            <div class="bs-field">
+              <label for="bsOwnerAliases">微信曾用名 / 别名 <span class="bs-opt-tag">选填</span></label>
+              <span id="bsOwnerAliases-hint" class="bs-hint">导入历史聊天记录时用于准确区分“哪句是销售说的”，多个用逗号分隔</span>
+              <input
+                type="text"
+                id="bsOwnerAliases"
+                name="ownerAliases"
+                class="input"
+                placeholder="例如：Kevin-华东区, 小陈"
+                aria-describedby="bsOwnerAliases-hint"
+                oninput="updateBusinessSurveyProgress()"
+              />
+            </div>
+          </section>
+
+          <!-- 区块 2 · 客户画像、卖点与报价 -->
+          <section class="bs-section" aria-label="客户与报价规则">
+            <div class="bs-section-head">
+              <div class="bs-section-title">2 · 客户群体、核心卖点与报价方式</div>
+              <span class="bs-opt-tag">全部选填 · 建议勾选</span>
+            </div>
+            <div class="bs-field">
+              <div class="bs-field-label">主要服务哪类客户 <span class="bs-opt-tag">选填 · 可多选</span></div>
+              <span class="bs-hint">点击勾选客户类型，也可补充具体人群</span>
+              <div id="bsCustomerChips" class="bs-chip-pool"></div>
+              <input type="text" id="bsTargetCustomersCustom" class="input" placeholder="补充其他客户类型（选填，逗号分隔）" oninput="updateBusinessSurveyProgress()" />
+            </div>
+            <div class="bs-field">
+              <div class="bs-field-label">最打动客户的卖点与保障 <span class="bs-opt-tag">选填 · 可多选</span></div>
+              <span class="bs-hint">AI 回复遇到竞品对比或客户犹豫时会自动强调这些优势</span>
+              <div id="bsAdvantageChips" class="bs-chip-pool"></div>
+              <input type="text" id="bsCoreAdvantagesCustom" class="input" placeholder="补充独特卖点或服务保障（选填，逗号分隔）" oninput="updateBusinessSurveyProgress()" />
+            </div>
+            <div class="bs-grid-2">
+              <div class="bs-field">
+                <label for="bsPricePolicy">客户问“多少钱”时怎么回 <span class="bs-opt-tag">选填</span></label>
+                <span class="bs-hint">决定 AI 遇到询价时的默认应对节奏</span>
+                <select id="bsPricePolicy" name="pricePolicy" class="input" onchange="updateBusinessSurveyProgress()">
+                  <option value="">暂不指定（沿用默认策略）</option>
+                </select>
+              </div>
+              <div class="bs-field">
+                <label for="bsPriceRange">可公开参考价格区间 <span class="bs-opt-tag">选填</span></label>
+                <span class="bs-hint">若允许大致报起步价或区间，可填在这里</span>
+                <input type="text" id="bsPriceRange" name="priceRange" class="input" placeholder="例如：基础版 ¥1980 起 / 投影 899-1380 元/㎡" oninput="updateBusinessSurveyProgress()" />
+              </div>
+            </div>
+            <div class="bs-field">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <label for="bsCommonFaqs">客户最常问的 2–5 个问题与标准答案 <span class="bs-opt-tag">选填</span></label>
+                <button type="button" class="kb-chip" style="margin:0;" onclick="fillBusinessSurveyFaqExample()">📝 填入示例</button>
+              </div>
+              <span class="bs-hint">每行一条，格式「问题 | 答案」（提交后自动入库，立即生效）</span>
+              <textarea id="bsCommonFaqs" name="commonFaqs" class="input" rows="3" placeholder="例如：&#10;做全屋定制工期大概多久？| 确认方案后常规 25-30 天上门安装完成&#10;支持先免费上门量尺吗？| 支持的，确定大概意向后可免费预约设计师上门" oninput="updateBusinessSurveyProgress()"></textarea>
+            </div>
+          </section>
+
+          <!-- 区块 3 · 说话风格、自报家门话术与红线底线 -->
+          <section class="bs-section" aria-label="沟通风格与红线">
+            <div class="bs-section-head">
+              <div class="bs-section-title">3 · 说话风格、开场白与不能踩的红线</div>
+              <span class="bs-req-tag">沟通风格必填</span>
+            </div>
+            <div class="bs-field">
+              <div class="bs-field-label">希望 AI 像谁那样跟客户聊天？ <span class="bs-req-tag">必填 · 4 选 1</span></div>
+              <span id="bsReplyTone-hint" class="bs-hint">选择最贴近你平时微信聊天的口吻，点卡片查看示例</span>
+              <div id="bsToneCards" class="bs-tone-grid" aria-describedby="bsReplyTone-hint"></div>
+              <div id="bsReplyTone-error" class="bs-error-msg" style="margin-top:4px;"><span role="img" aria-label="错误">❌</span> 请先选择一种希望 AI 使用的沟通风格。</div>
+            </div>
+            <div class="bs-field">
+              <label for="bsGreetingTemplate">加微信好友 / 首次打招呼自报家门话术 <span class="bs-opt-tag">选填 · 留空自动生成</span></label>
+              <span class="bs-hint">自动同步到抖音/飞书/钉钉引流加好友配置，支持自动带入你的品牌与称呼</span>
+              <input type="text" id="bsGreetingTemplate" name="greetingTemplate" class="input" placeholder="留空将自动生成：你好呀，我是【企业名称】的【顾问称呼】，很高兴认识你…" oninput="updateBusinessSurveyProgress()" />
+              <div id="bsGreetingLivePreview" style="font-size:11.5px; color:var(--text-secondary); margin-top:4px; padding:5px 8px; border-radius:8px; background:var(--surface); border:1px dashed var(--border);"></div>
+            </div>
+            <div class="bs-field">
+              <div class="bs-field-label">绝对不能踩的红线底线 <span class="bs-opt-tag">选填 · 建议勾选</span></div>
+              <span class="bs-hint">勾选后直接写入全天候质检红线护栏，越线话术会自动拦截纠正</span>
+              <div id="bsForbiddenChips" class="bs-chip-pool"></div>
+              <input type="text" id="bsForbiddenCustom" class="input" placeholder="补充其他禁用话术或禁忌（选填，逗号分隔）" oninput="updateBusinessSurveyProgress()" />
+            </div>
+          </section>
+
+          <!-- 区块 4 · 获客来源与试跑配置 -->
+          <section class="bs-section" aria-label="获客渠道与试跑配置">
+            <div class="bs-section-head">
+              <div class="bs-section-title">4 · 获客来源渠道与微信试跑设置</div>
+              <span class="bs-opt-tag">全部选填</span>
+            </div>
+            <div class="bs-field">
+              <div class="bs-field-label">平时客户主要从哪些渠道加到你？ <span class="bs-opt-tag">选填 · 可多选</span></div>
+              <span class="bs-hint">选中抖音/飞书/钉钉/小红书等渠道后，会自动为你推荐加微信备注前缀</span>
+              <div id="bsChannelChips" class="bs-chip-pool"></div>
+            </div>
+            <div class="bs-grid-2">
+              <div class="bs-field">
+                <label for="bsDefaultRemarkPrefix">引流客户加微信默认备注前缀 <span class="bs-opt-tag">选填</span></label>
+                <span class="bs-hint">方便在微信里一眼认出客户来源（如：抖音引流-）</span>
+                <input type="text" id="bsDefaultRemarkPrefix" name="defaultRemarkPrefix" class="input" placeholder="例如：抖音引流-" oninput="updateBusinessSurveyProgress()" />
+              </div>
+              <div class="bs-field">
+                <label for="bsTestContacts">私下试跑用的微信小号昵称 <span class="bs-opt-tag">选填</span></label>
+                <span class="bs-hint">先在小号里试聊并发 # 指令调顺后再对真客户上线</span>
+                <input type="text" id="bsTestContacts" name="testContacts" class="input" placeholder="例如：测试小号（多个用逗号分隔）" oninput="updateBusinessSurveyProgress()" />
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="bs-dialog-foot">
+          <div style="font-size:11.5px; color:var(--text-muted);" id="bsInlineStatusMsg">带「必填」标签的 5 项填完即可保存生效，后续随时可再次点开修改。</div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button type="button" class="btn-outline" onclick="closeBusinessSurveyModal()">稍后再填</button>
+            <button type="submit" class="btn-solid" id="bsSubmitBtn">✅ 保存并一键同步全部配置</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
 
     <!-- BotStudio Unified Settings Modal -->
     <div class="perm-overlay" id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" onclick="if(event.target===this)hideSettingsModal()">
@@ -3910,7 +4557,18 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
               <button type="button" class="btn-outline sm" onclick="insertWeChatEmoji('[吃瓜]')">[吃瓜]</button>
               <button type="button" class="btn-outline sm" onclick="insertWeChatEmoji('[让我看看]')">[让我看看]</button>
               <button type="button" class="btn-outline sm" onclick="insertWeChatEmoji('[苦笑]')">[苦笑]</button>
-              <button type="button" class="btn-outline sm" onclick="sendWeChatStickerQuick('favorites', 0)" title="点击微信表情面板「❤️ 收藏表情」第1个并发送">❤️ 发收藏表情</button>
+              <label for="stickerSlot">收藏位置</label>
+              <input id="stickerSlot" type="number" min="1" max="25" value="1" style="width:4em;" />
+              <button type="button" class="btn-outline sm" onclick="sendWeChatStickerQuick()">发收藏表情</button>
+              <label for="voiceTone">语音语气</label>
+              <select id="voiceTone">
+                <option value="natural">自然</option>
+                <option value="playful">轻松俏皮</option>
+                <option value="empathetic">温和共情</option>
+                <option value="professional">清晰专业</option>
+              </select>
+              <button type="button" class="btn-outline sm" onclick="sendVoiceDraft(true)">试听豆包小荷</button>
+              <button type="button" class="btn-outline sm" onclick="sendVoiceDraft(false)">发语音附件</button>
               <input type="text" id="quickImageQuery" placeholder="搜图词/框选词(逗号分隔)" style="width:148px; padding:3px 7px; font-size:11.5px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text);" />
               <input type="text" id="quickAnnotateNote" placeholder="红框标注说明" style="width:116px; padding:3px 7px; font-size:11.5px; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--text);" />
               <button type="button" class="btn-outline sm" onclick="searchAndSendWebImageQuick()" title="联网搜图并发送给当前好友">🔍 搜图发送</button>
@@ -3961,6 +4619,7 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
           </div>
 
           <div id="sendReceiptBox" aria-live="polite"></div>
+          <audio id="voiceDraftPreview" controls preload="none" aria-label="豆包语音草稿试听" hidden></audio>
           <dialog id="confirmSendDialog" aria-labelledby="confirmSendTitle" aria-describedby="confirmSendTarget">
             <form method="dialog" class="send-confirm-form">
               <h2 id="confirmSendTitle">发送到微信？</h2>
@@ -4074,6 +4733,10 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
           <button type="button" id="backgroundToggle" class="btn-outline sm" onclick="toggleBackgroundObservation()" disabled>开始巡检</button>
         </div>
         <p class="chat-feedback" id="backgroundDescription">持续读取可见微信窗口，不抢前台，不切换会话，不回复消息。</p>
+        <label for="backgroundTargets">监听群聊</label>
+        <input type="text" id="backgroundTargets" aria-describedby="backgroundTargetHint" />
+        <p class="chat-feedback" id="backgroundTargetHint">多个群名用逗号隔开。留空时只统计主窗口的可见会话。</p>
+        <ul id="backgroundGroupStatus" hidden></ul>
         <dl class="stat-rows">
           <div><dt>已完成检查</dt><dd id="backgroundChecks">—</dd></div>
           <div><dt>可见会话 / 未读</dt><dd id="backgroundSessions">—</dd></div>
@@ -4115,7 +4778,7 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
         <div class="hosting-toolbar">
           <input type="text" id="historySourceDir" class="history-source-input"
                  placeholder="历史文件所在目录（*_history.json）"
-                 value="/Volumes/SanDisk/WeChatBot/logs/contacts" style="flex:1; min-width:260px;" />
+                 value="" style="flex:1; min-width:260px;" />
           <button type="button" class="btn-solid sm" onclick="scanHistorySources()">扫描目录</button>
         </div>
         <div class="hosting-toolbar">
@@ -5060,6 +5723,178 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
     </section>
 
     <section id="tab-appuse" class="tab-panel">
+      <div class="panel-card mkt-shell-card" id="marketStudioCard">
+        <div class="mkt-top-bar">
+          <div style="min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong style="font-size:14px;">🧩 插件市场（按需扩展）</strong>
+              <span class="pill" id="marketSummaryPill" style="font-size:11px;">按需加载 · 已启用 0</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">按需安装视频号 / 公众号等能力扩展包（零预装冗余），也可把本地工作流一键打包投稿社区市场。</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn-solid sm" id="marketToggleBtn" aria-expanded="false" aria-controls="marketPanelBody" onclick="toggleMarketPanel()">🧩 插件市场（按需扩展）</button>
+            <button type="button" class="btn-ghost sm" id="marketOpenPackagerBtn" onclick="openMarketPackager()">📦 打包我的工作流为插件</button>
+          </div>
+        </div>
+
+        <div id="marketPanelBody" class="mkt-panel-body" hidden>
+          <div class="mkt-toolbar">
+            <div class="filter-pills" id="marketFilterPills" role="group" aria-label="插件筛选">
+              <button type="button" class="filter-pill active" data-mkt-filter="all" aria-pressed="true" onclick="setMarketFilter('all', this)">全部</button>
+              <button type="button" class="filter-pill" data-mkt-filter="official" aria-pressed="false" onclick="setMarketFilter('official', this)">官方精选</button>
+              <button type="button" class="filter-pill" data-mkt-filter="community" aria-pressed="false" onclick="setMarketFilter('community', this)">社区插件</button>
+              <button type="button" class="filter-pill" data-mkt-filter="content-publishing" aria-pressed="false" onclick="setMarketFilter('content-publishing', this)">内容发布</button>
+              <button type="button" class="filter-pill" data-mkt-filter="installed" aria-pressed="false" onclick="setMarketFilter('installed', this)">已安装</button>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <button type="button" class="btn-ghost sm" id="marketRefreshBtn" onclick="loadMarketCatalog(true)">🔄 刷新目录</button>
+              <button type="button" class="btn-ghost sm" onclick="openMarketPackager()">📤 打包/投稿市场</button>
+            </div>
+          </div>
+
+          <div id="marketWarningsBox" class="mkt-warn-banner" hidden></div>
+          <div id="marketCatalogGrid" class="mkt-grid">
+            <div style="font-size:12.5px; color:var(--text-muted);">正在加载插件市场目录…</div>
+          </div>
+
+          <details id="marketSourcesDetails" class="wfagent-direct-details" style="margin-top:12px; margin-bottom:0;">
+            <summary>
+              <span>🌐 添加远端源 / 导入本地 .zip</span>
+              <span class="pill" id="marketSourcesCountPill" style="font-size:11px;">1 个源</span>
+            </summary>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <div>
+                <div style="font-size:12px; font-weight:600; margin-bottom:6px;">已接入插件源（Registry Sources）</div>
+                <div id="marketSourcesList" style="display:flex; flex-direction:column; gap:6px;"></div>
+              </div>
+              <div style="display:grid; grid-template-columns:1.6fr 1fr auto auto; gap:8px; align-items:center;">
+                <input id="mktSourceUrlInput" type="text" class="input" placeholder="远端 index.json URL（如 https://.../index.json）或本地路径" />
+                <input id="mktSourceNameInput" type="text" class="input" placeholder="源名称（可选）" />
+                <select id="mktSourceTierSelect" class="input" style="width:auto; min-width:110px;">
+                  <option value="community">社区源</option>
+                  <option value="local">本地源</option>
+                </select>
+                <button type="button" class="btn-solid sm" id="mktAddSourceBtn" onclick="marketAddSource()">➕ 添加源</button>
+              </div>
+              <div style="border-top:1px solid var(--border); padding-top:10px; display:grid; grid-template-columns:1.6fr auto auto; gap:8px; align-items:center;">
+                <input id="mktZipLocationInput" type="text" class="input" placeholder="直接安装 .zip 本地路径或 HTTP(S) 下载链接" />
+                <button type="button" class="btn-ghost sm" id="mktInstallUrlBtn" onclick="marketInstallFromLocation()">📥 从路径/URL 安装</button>
+                <label class="btn-ghost sm" style="margin:0; cursor:pointer;">
+                  📂 选择本地 .zip
+                  <input id="mktZipFileInput" type="file" accept=".zip,application/zip" style="display:none;" onchange="marketHandleZipUpload(this)" />
+                </label>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- 权限授权确认弹窗（原生 <dialog>） -->
+      <dialog id="mktPermDialog" class="bs-dialog" aria-labelledby="mktPermDialogTitle" style="width:min(540px, 94vw);">
+        <div class="bs-dialog-head">
+          <div>
+            <h1 id="mktPermDialogTitle">🔐 插件权限确认</h1>
+            <div id="mktPermSubtitle" style="font-size:12px; color:var(--text-muted); margin-top:2px;">请确认该插件声明的运行权限后再安装</div>
+          </div>
+          <button type="button" class="btn-ghost sm" onclick="closeMarketPermModal()">关闭</button>
+        </div>
+        <div style="padding:16px 18px; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
+          <div id="mktPermMetaBox" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12.5px;"></div>
+          <div id="mktPermTierNotice" style="font-size:12px; padding:8px 10px; border-radius:9px; background:var(--surface-soft); border:1px solid var(--border); color:var(--text-secondary);"></div>
+          <div>
+            <div style="font-size:12px; font-weight:600; margin-bottom:6px;">申请的权限与执行能力清单：</div>
+            <div id="mktPermListBox" style="display:flex; flex-direction:column; gap:6px;"></div>
+          </div>
+        </div>
+        <div style="padding:12px 18px; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn-ghost sm" autofocus onclick="closeMarketPermModal()">取消</button>
+          <button type="button" class="btn-solid sm" id="mktPermConfirmBtn" onclick="confirmMarketPermInstall()">✅ 确认授权并按需安装</button>
+        </div>
+      </dialog>
+
+      <!-- 打包工作流为插件 / 投稿市场弹窗（原生 <dialog>） -->
+      <dialog id="mktPackagerDialog" class="bs-dialog" aria-labelledby="mktPackagerTitle" style="width:min(760px, 94vw);">
+        <div class="bs-dialog-head">
+          <div>
+            <h1 id="mktPackagerTitle">📦 打包我的工作流为插件 / 投稿市场</h1>
+            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">自动剥离本机路径与运行统计，生成标准 <code>wechatbot.workflow-plugin/1</code> .zip 包与 GitHub 投稿模板</div>
+          </div>
+          <button type="button" class="btn-ghost sm" onclick="closeMarketPackager()">关闭</button>
+        </div>
+        <div style="padding:16px 18px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <strong style="font-size:12.5px;">1 · 选择要打包的本地工作流（仅纯声明式工作流）</strong>
+              <span id="mktPkgSelectedCount" class="pill" style="font-size:11px;">已选 0 个</span>
+            </div>
+            <div id="mktPkgWorkflowsList" class="mkt-pkg-wf-list"></div>
+          </div>
+
+          <div>
+            <strong style="font-size:12.5px; display:block; margin-bottom:6px;">2 · 填写插件元信息</strong>
+            <div class="mkt-pkg-grid">
+              <div>
+                <label for="mktPkgIdInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">插件 ID（kebab-case，如 my-feishu-pack）</label>
+                <input id="mktPkgIdInput" type="text" class="input" placeholder="my-workflow-pack" />
+              </div>
+              <div>
+                <label for="mktPkgNameInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">插件名称</label>
+                <input id="mktPkgNameInput" type="text" class="input" placeholder="飞书客户自动跟进包" />
+              </div>
+              <div>
+                <label for="mktPkgVersionInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">版本号</label>
+                <input id="mktPkgVersionInput" type="text" class="input" value="1.0.0" placeholder="1.0.0" />
+              </div>
+              <div>
+                <label for="mktPkgAuthorInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">作者 / 团队</label>
+                <input id="mktPkgAuthorInput" type="text" class="input" placeholder="Community Contributor" />
+              </div>
+              <div>
+                <label for="mktPkgCategoryInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">分类（category）</label>
+                <input id="mktPkgCategoryInput" type="text" class="input" value="custom-workflow" placeholder="custom-workflow" />
+              </div>
+              <div>
+                <label for="mktPkgDescInput" style="font-size:11.5px; color:var(--text-muted); display:block; margin-bottom:3px;">插件描述</label>
+                <input id="mktPkgDescInput" type="text" class="input" placeholder="一句话介绍该插件解决什么场景" />
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn-solid sm" id="mktPkgBuildBtn" onclick="marketBuildPackage()">📦 打包插件</button>
+            <span id="mktPkgBuildStatus" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+
+          <div id="mktPkgResultBox" hidden style="border-top:1px solid var(--border); padding-top:12px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; background:var(--primary-soft); padding:9px 11px; border-radius:10px;">
+              <div style="font-size:12px; min-width:0;">
+                <div><strong>✅ 已生成插件包：</strong><code id="mktPkgZipPath" style="word-break:break-all;"></code></div>
+                <div style="margin-top:2px; color:var(--text-secondary);">SHA-256: <code id="mktPkgSha256" style="word-break:break-all;"></code> · <span id="mktPkgSize"></span></div>
+              </div>
+              <button type="button" class="btn-solid sm" id="mktPkgTestInstallBtn" onclick="marketTestInstallPackaged()">🧪 直接测试安装</button>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <strong style="font-size:12px;">catalogEntry JSON（用于 index.json）</strong>
+                <button type="button" class="btn-ghost sm" onclick="marketCopyTextById('mktPkgCatalogPre', '已复制 catalogEntry JSON')">📋 复制 JSON</button>
+              </div>
+              <pre id="mktPkgCatalogPre" class="appuse-sop-pre" style="max-height:130px; font-size:11.5px;"></pre>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <strong style="font-size:12px;">GitHub 投稿 Markdown（提交 PR/Issue 到 Harzva/app-use）</strong>
+                <button type="button" class="btn-ghost sm" onclick="marketCopyTextById('mktPkgMarkdownPre', '已复制投稿 Markdown')">📋 复制投稿 Markdown</button>
+              </div>
+              <pre id="mktPkgMarkdownPre" class="appuse-sop-pre" style="max-height:130px; font-size:11.5px;"></pre>
+            </div>
+          </div>
+        </div>
+        <div style="padding:12px 18px; border-top:1px solid var(--border); display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn-ghost sm" onclick="closeMarketPackager()">关闭</button>
+        </div>
+      </dialog>
+
       <div class="panel-card wfagent-hero" id="wfagentStudioCard">
         <div class="section-header">
           <div>
@@ -5857,6 +6692,7 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
         }
         renderAll();
         loadHosting();
+        loadBusinessSurveyStatus();
         setStatText("statsCaption", "本地归档与监控记录 · " + new Date().toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit"}) + " 已读取");
         if (notify) showToast("已刷新最新微信控制端状态");
       } catch (err) {
@@ -7047,7 +7883,7 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
     let backgroundRequest = false;
     function renderBackgroundObservation(data, unavailable = false) {
       backgroundObservation = data;
-      const labels = {standby:"未开启", starting:"正在启动", running:"运行中", waiting_no_visible_window:"等待微信窗口", failed:"巡检异常", stopping:"正在停止"};
+      const labels = {standby:"未开启", starting:"正在启动", running:"运行中", waiting_no_visible_window:"等待微信窗口", waiting_for_groups:"等待可读取的群窗", failed:"巡检异常", stopping:"正在停止"};
       const state = data?.state;
       const label = state && Object.hasOwn(labels, state) ? labels[state] : "状态不可用";
       setStatText("backgroundState", label);
@@ -7062,6 +7898,22 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       const button = document.getElementById("backgroundToggle");
       button.disabled = backgroundRequest || !data || unavailable || state === "stopping";
       setStatText("backgroundToggle", data?.running ? "停止巡检" : "开始巡检");
+      const input = document.getElementById("backgroundTargets");
+      input.disabled = Boolean(data?.running || state === "stopping");
+      if (data?.running) input.value = (data.targets || []).join("，");
+      const groupList = document.getElementById("backgroundGroupStatus");
+      const groups = Array.isArray(data?.groups) ? data.groups : [];
+      const groupStates = {listening:"监听中", waiting:"等待独立群窗", not_capturable:"微信窗口当前无法采集", not_shared:"微信窗口未共享，无法截图", unavailable:"暂未读到窗口内容", ambiguous:"找到多个同名窗口"};
+      const rows = groups.map(group => {
+        const line = document.createElement("li");
+        const label = groupStates[group.state] || "状态不可用";
+        const latest = group.latestMessage;
+        const suffix = latest ? ` · ${latest.sender ? latest.sender + " " : ""}${latest.text}` : "";
+        line.textContent = `${group.target} · ${label} · 新消息 ${countLabel(group.newMessages)}${suffix}`;
+        return line;
+      });
+      groupList.replaceChildren(...rows);
+      groupList.hidden = !rows.length;
     }
     async function loadBackgroundObservation() {
       if (backgroundRequest || document.hidden) return;
@@ -7081,7 +7933,9 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       backgroundRequest = true;
       document.getElementById("backgroundToggle").disabled = true;
       try {
-        const {data} = await apiJson("/api/background-observation", {method:"POST", body:JSON.stringify({action})});
+        const targets = document.getElementById("backgroundTargets").value.split(/[,，；;]+/).map(s => s.trim()).filter(Boolean);
+        const payload = action === "start" && targets.length ? {action, targets} : {action};
+        const {data} = await apiJson("/api/background-observation", {method:"POST", body:JSON.stringify(payload)});
         if (!data.ok) showToast("后台巡检操作未完成，请核对授权。");
       } catch (err) {
         showToast("后台巡检操作未完成：" + err.message);
@@ -8220,6 +9074,9 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       const edited = revision !== draftRevision || originalDraft !== draftInput.value;
       if (!edited) sendBox.value = data.replyText;
       const refs = data.basis?.documentRefs || data.matchedEntries || [];
+      if (!edited) {
+        document.getElementById("voiceTone").value = data.basis?.replyTone || "natural";
+      }
       const personaLabel = data.persona?.name || "默认人格";
       const personaMeta = data.persona?.mbti ? `${personaLabel} · ${data.persona.mbti}` : personaLabel;
       const reviewBanner = data.needsHumanReview
@@ -8247,6 +9104,7 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
           ${edited ? `<div class="draft-suggestion"><strong>新建议</strong><p>${escapeHtml(data.replyText)}</p></div>` : ""}
           <details class="chat-thinking-details">
             <summary>${scoreBadge}草稿依据 · ${escapeHtml(personaMeta)} · ${escapeHtml(modelMeta)} · 引用 ${data.matchedCount ?? refs.length ?? 0} 条</summary>
+            ${data.basis?.knowledgeUsedSpeakerContext ? "<p>结合该发言人在群里的上一条消息检索知识库。</p>" : ""}
             ${refs.length ? `<ul style="margin:8px 0 0; padding-left:18px;">${refs.map((r) => `<li>${escapeHtml(r.title)}</li>`).join("")}</ul>` : `<div style="margin-top:6px;">无额外知识条目命中（已自动记录至 WorkOS 反思队列）。</div>`}
           </details>
         </div>
@@ -8275,13 +9133,13 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
 
     let sendInFlight = false;
 
-    function confirmLiveSend(target, text) {
+    function confirmLiveSend(target, text, kind = "当前草稿") {
       const dialog = document.getElementById("confirmSendDialog");
       if (typeof dialog.showModal !== "function") {
         setDraftStatus("当前窗口无法打开发送确认，消息未发送。", "error");
         return Promise.resolve(false);
       }
-      setStatText("confirmSendTarget", `将当前草稿发送给「${target}」。`);
+      setStatText("confirmSendTarget", `将${kind}发送给「${target}」。`);
       const excerpt = Array.from(text.replace(/\s+/g, " "));
       setStatText("confirmSendExcerpt", excerpt.slice(0, 100).join("") + (excerpt.length > 100 ? "…" : ""));
       dialog.returnValue = "";
@@ -8361,27 +9219,78 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       editor.setSelectionRange(pos, pos);
     }
 
-    async function sendWeChatStickerQuick(tab = "favorites", slot = 0) {
+    async function sendWeChatStickerQuick() {
       if (sendInFlight || serviceBlocked) return;
+      const position = document.getElementById("stickerSlot");
+      if (!position.reportValidity()) return;
+      const slot = position.valueAsNumber - 1;
+      if (!Number.isInteger(slot) || slot < 0 || slot > 24) return;
       const recipient = document.getElementById("sendTarget");
       const modeSelect = document.getElementById("sendMode");
       const target = (recipient?.value || "").trim();
       if (!target) {
-        setDraftStatus("请先选择要发送表情的好友。", "error");
+        setDraftStatus("请先选择要发送表情的好友或群聊。", "error");
         return;
       }
       const mode = modeSelect ? modeSelect.value : "dry_run";
       const dryRun = mode !== "confirm_send";
-      if (!dryRun && !(await confirmLiveSend(target, `[微信${tab === "emoji" ? "小表情" : "收藏表情"} #${slot + 1}]`))) return;
+      if (!dryRun && !(await confirmLiveSend(target, `微信收藏表情第 ${slot + 1} 个`, "收藏表情"))) return;
+      sendInFlight = true;
       try {
         const { data } = await apiJson("/api/send-sticker", {
           method: "POST",
-          body: JSON.stringify({ target, tab, slot, dry_run: dryRun, confirm_send: !dryRun }),
+          body: JSON.stringify({ target, tab: "favorites", slot, dry_run: dryRun, confirm_send: !dryRun }),
         });
         document.getElementById("sendReceiptBox").innerHTML =
           `<div class="send-receipt"><p>${data.ok ? (dryRun ? "表情坐标模拟检查完成，未真实点击。" : "已触发微信表情发送。") : "表情发送未成功。"}</p><details><summary>查看回执</summary><pre class="code-box">${escapeHtml(JSON.stringify(data, null, 2))}</pre></details></div>`;
       } catch (err) {
         setDraftStatus("发送表情失败: " + err.message, "error");
+      } finally {
+        sendInFlight = false;
+      }
+    }
+
+    async function sendVoiceDraft(previewOnly) {
+      if (sendInFlight || serviceBlocked) return;
+      const target = document.getElementById("sendTarget").value.trim();
+      const text = document.getElementById("sendText").value.trim();
+      const tone = document.getElementById("voiceTone").value;
+      const dryRun = previewOnly || document.getElementById("sendMode").value !== "confirm_send";
+      if (!target || !text || Array.from(text).length > 200) {
+        setDraftStatus("请选择好友或群聊，并填写 200 字以内的回复草稿。", "error");
+        return;
+      }
+      sendInFlight = true;
+      const player = document.getElementById("voiceDraftPreview");
+      try {
+        if (!dryRun && !(await confirmLiveSend(target, text, "豆包语音附件"))) return;
+        if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
+        player.removeAttribute("src");
+        player.load();
+        player.hidden = true;
+        setDraftStatus("正在用豆包小荷合成语音…", "");
+        const { data } = await apiJson("/api/send-voice", {
+          method: "POST",
+          body: JSON.stringify({ target, text, tone, dry_run: dryRun, confirm_send: !dryRun }),
+        });
+        if (!data.ok) {
+          setDraftStatus(data.error || "没有收到语音回执，请先核对微信。", "error");
+          return;
+        }
+        if (dryRun && data.audioBase64) {
+          const bytes = Uint8Array.from(atob(data.audioBase64), c => c.charCodeAt(0));
+          player.src = URL.createObjectURL(new Blob([bytes], {type: "audio/mp4"}));
+          player.hidden = false;
+          setDraftStatus("可试听豆包小荷语音，微信未发送。", "");
+        } else if (data.sent === true) {
+          setDraftStatus(`已从微信向「${target}」发送语音附件。`, "ok");
+        } else {
+          setDraftStatus("微信发送状态未确认，请查看当前会话。", "error");
+        }
+      } catch (err) {
+        setDraftStatus(err.message || "没有收到语音回执，请先核对微信。", "error");
+      } finally {
+        sendInFlight = false;
       }
     }
 
@@ -12219,6 +13128,13 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       box.innerHTML = APPUSE_WORKFLOWS.map((wf) => {
         const rd = wf.readiness || {};
         const st = wf.stats || {};
+        const isPluginWf = wf.source === "plugin" || Boolean(wf.pluginId);
+        const pluginTierMap = {
+          official: `<span class="pill ok" style="font-size:10.5px;">[官方插件]</span>`,
+          community: `<span class="pill accent" style="font-size:10.5px;">[社区插件]</span>`,
+          local: `<span class="pill" style="font-size:10.5px;">[本地插件]</span>`,
+        };
+        const pluginTag = isPluginWf ? (pluginTierMap[wf.trustTier] || pluginTierMap.community) : "";
         const gradeTag = rd.grade ? `<span class="pill ${Number(rd.score || 0) >= 70 ? "ok" : ""}" style="font-size:10.5px;">${escapeHtml(rd.grade)} (${rd.score ?? "-"})</span>` : "";
         const rateTag = st.runs ? ` · 成功率 ${Math.round(Number(st.successRate || 0) * 100)}% (${st.runs}次)` : "";
         const vMap = {
@@ -12227,21 +13143,29 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
           dry_run_only: `<span class="pill" style="font-size:10.5px;">🧪 仅演练</span>`,
         };
         const vTag = vMap[wf.verificationStatus] || "";
+        const subMeta = isPluginWf
+          ? `${escapeHtml((wf.targetApp || {}).name || "")} · ${(wf.steps || []).length} 步 · 📦 ${escapeHtml(wf.pluginName || wf.pluginId || "插件")}`
+          : `${escapeHtml((wf.targetApp || {}).name || "")} · ${(wf.steps || []).length} 步 · ${escapeHtml((wf.builderAgent || {}).modelId || "")}${escapeHtml(rateTag)}`;
+        const actionBtns = isPluginWf
+          ? `<button type="button" class="btn-outline sm" onclick="loadSavedAppUseWorkflow('${encArg(wf.id)}')">载入</button>
+             <button type="button" class="btn-ghost sm" onclick="marketOpenAndFocusPlugin('${encArg(wf.pluginId || "")}')">管理插件</button>`
+          : `<button type="button" class="btn-outline sm" onclick="wfagentDebugSaved('${encArg(wf.id)}')">🔧 修复</button>
+             <button type="button" class="btn-outline sm" onclick="loadSavedAppUseWorkflow('${encArg(wf.id)}')">载入</button>
+             <button type="button" class="btn-outline sm" onclick="deleteSavedAppUseWorkflow('${encArg(wf.id)}')">删除</button>`;
         return `
         <div class="appuse-step-card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div style="min-width:0;">
             <div style="font-weight:600; font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; align-items:center; gap:5px;">
               <span>${escapeHtml(wf.name)}</span>
               <span style="font-weight:400; color:var(--text-muted);">v${wf.version || 1}</span>
+              ${pluginTag}
               ${gradeTag}
               ${vTag}
             </div>
-            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml((wf.targetApp || {}).name || "")} · ${(wf.steps || []).length} 步 · ${escapeHtml((wf.builderAgent || {}).modelId || "")}${escapeHtml(rateTag)}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${subMeta}</div>
           </div>
           <div style="display:flex; gap:6px; flex-shrink:0;">
-            <button type="button" class="btn-outline sm" onclick="wfagentDebugSaved('${encArg(wf.id)}')">🔧 修复</button>
-            <button type="button" class="btn-outline sm" onclick="loadSavedAppUseWorkflow('${encArg(wf.id)}')">载入</button>
-            <button type="button" class="btn-outline sm" onclick="deleteSavedAppUseWorkflow('${encArg(wf.id)}')">删除</button>
+            ${actionBtns}
           </div>
         </div>
       `;
@@ -12281,6 +13205,7 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       renderAppUseConcurrency();
       renderAppUseRecording(recRes.data || {});
       await wfagentLoadSessions();
+      await loadMarketCatalog(false);
       if (!APPUSE_CURRENT_WF && APPUSE_WORKFLOWS.length) {
         renderAppUseWorkflow(APPUSE_WORKFLOWS[0]);
       }
@@ -13656,6 +14581,560 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       }
     }
 
+    // ------------------------------------------------------------------
+    // Workflow Plugin Market UI (#tab-appuse)
+    // ------------------------------------------------------------------
+    let MARKET_OPEN = false;
+    let MARKET_FILTER = "all";
+    let MARKET_CATALOG = [];
+    let MARKET_SOURCES = [];
+    let MARKET_WARNINGS = [];
+    let MARKET_PENDING_INSTALL = null;
+    let MARKET_LAST_PACKAGED = null;
+    let MARKET_HIGHLIGHT_ID = "";
+
+    function marketTierBadgeHtml(tier) {
+      const t = String(tier || "community").toLowerCase();
+      if (t === "official") return `<span class="pill ok mkt-pill-sm">官方</span>`;
+      if (t === "local") return `<span class="pill mkt-pill-sm">本地</span>`;
+      return `<span class="pill accent mkt-pill-sm">社区</span>`;
+    }
+
+    function marketFormatCategory(cat) {
+      const map = {
+        "content-publishing": "内容发布",
+        "custom-workflow": "自定义工作流",
+        "crm-automation": "CRM 自动化",
+        "office-efficiency": "办公提效",
+      };
+      const key = String(cat || "").trim();
+      return map[key] || key || "通用扩展";
+    }
+
+    function marketFormatBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (!Number.isFinite(n) || n <= 0) return "-";
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function marketPostJson(url, payload) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = { ok: false, error: "HTTP " + res.status };
+      }
+      return { status: res.status, data };
+    }
+
+    function toggleMarketPanel(forceOpen) {
+      MARKET_OPEN = typeof forceOpen === "boolean" ? forceOpen : !MARKET_OPEN;
+      const body = document.getElementById("marketPanelBody");
+      const btn = document.getElementById("marketToggleBtn");
+      if (body) body.hidden = !MARKET_OPEN;
+      if (btn) btn.setAttribute("aria-expanded", String(MARKET_OPEN));
+      if (MARKET_OPEN && !MARKET_CATALOG.length) {
+        loadMarketCatalog(false);
+      }
+    }
+
+    function setMarketFilter(filterKey, btnEl) {
+      MARKET_FILTER = filterKey || "all";
+      document.querySelectorAll("#marketFilterPills .filter-pill").forEach((b) => {
+        const active = b.dataset.mktFilter === MARKET_FILTER;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
+      if (btnEl) {
+        btnEl.classList.add("active");
+        btnEl.setAttribute("aria-pressed", "true");
+      }
+      renderMarketCatalog();
+    }
+
+    async function loadMarketCatalog(notify) {
+      try {
+        const [catRes, srcRes] = await Promise.all([
+          apiJson("/api/market/catalog"),
+          apiJson("/api/market/sources").catch(() => ({ data: { sources: [] } })),
+        ]);
+        MARKET_CATALOG = Array.isArray(catRes.data?.plugins) ? catRes.data.plugins : [];
+        MARKET_WARNINGS = Array.isArray(catRes.data?.warnings) ? catRes.data.warnings : [];
+        MARKET_SOURCES = Array.isArray(srcRes.data?.sources)
+          ? srcRes.data.sources
+          : (Array.isArray(catRes.data?.sources) ? catRes.data.sources : []);
+        renderMarketSummaryPill();
+        renderMarketCatalog();
+        renderMarketSources();
+        if (notify) showToast(`插件目录已刷新（共 ${MARKET_CATALOG.length} 个插件）`);
+      } catch (err) {
+        const grid = document.getElementById("marketCatalogGrid");
+        if (grid) {
+          grid.innerHTML = `<div style="font-size:12.5px; color:var(--danger);">加载插件目录失败：${escapeHtml(err?.message || String(err))}</div>`;
+        }
+      }
+    }
+
+    function renderMarketSummaryPill() {
+      const pill = document.getElementById("marketSummaryPill");
+      if (!pill) return;
+      const installedCnt = MARKET_CATALOG.filter((p) => p.installed).length;
+      const enabledCnt = MARKET_CATALOG.filter((p) => p.installed && p.enabled).length;
+      pill.textContent = installedCnt > 0
+        ? `已启用 ${enabledCnt}/${installedCnt} · 共 ${MARKET_CATALOG.length} 个扩展`
+        : `按需加载 · ${MARKET_CATALOG.length} 个可用扩展`;
+      pill.className = "pill " + (enabledCnt > 0 ? "ok" : "");
+    }
+
+    function renderMarketCatalog() {
+      const warnBox = document.getElementById("marketWarningsBox");
+      if (warnBox) {
+        if (MARKET_WARNINGS.length) {
+          warnBox.hidden = false;
+          warnBox.innerHTML = MARKET_WARNINGS.map((w) => `<div>⚠️ ${escapeHtml(w.message || w.error || JSON.stringify(w))}</div>`).join("");
+        } else {
+          warnBox.hidden = true;
+          warnBox.innerHTML = "";
+        }
+      }
+      const grid = document.getElementById("marketCatalogGrid");
+      if (!grid) return;
+      const filtered = MARKET_CATALOG.filter((p) => {
+        if (MARKET_FILTER === "official") return String(p.trustTier || "").toLowerCase() === "official";
+        if (MARKET_FILTER === "community") return String(p.trustTier || "").toLowerCase() === "community";
+        if (MARKET_FILTER === "content-publishing") return String(p.category || "").toLowerCase() === "content-publishing";
+        if (MARKET_FILTER === "installed") return Boolean(p.installed);
+        return true;
+      });
+      if (!filtered.length) {
+        grid.innerHTML = `<div style="font-size:12.5px; color:var(--text-muted); padding:8px 2px;">当前筛选下暂无插件（可点击上方切换「全部」或展开下方导入本地 .zip / 添加远端源）。</div>`;
+        return;
+      }
+      grid.innerHTML = filtered.map((p) => {
+        const pid = String(p.id || "");
+        const tierBadge = marketTierBadgeHtml(p.trustTier);
+        const catBadge = `<span class="pill mkt-pill-sm">${escapeHtml(marketFormatCategory(p.category))}</span>`;
+        const statusBadge = p.installed
+          ? (p.enabled
+            ? `<span class="pill ok mkt-pill-sm">已启用</span>`
+            : `<span class="pill warn mkt-pill-sm">已停用</span>`)
+          : `<span class="pill mkt-pill-sm">未安装</span>`;
+        const wfs = Array.isArray(p.workflows) ? p.workflows : [];
+        const wfCount = Number(p.workflowCount ?? wfs.length ?? 0);
+        const wfPills = wfs.map((w) => {
+          const label = typeof w === "string" ? w : (w?.name || w?.id || "");
+          return `<span class="pill mkt-pill-sm">${escapeHtml(label)}</span>`;
+        }).join("");
+        const perms = Array.isArray(p.permissions) ? p.permissions : [];
+        const permPills = perms.length
+          ? perms.map((perm) => `<span class="pill warn mkt-pill-sm">🔐 ${escapeHtml(perm)}</span>`).join("")
+          : `<span class="pill ok mkt-pill-sm">🟢 零权限纯声明式</span>`;
+        const verTxt = p.installed && p.installedVersion
+          ? `v${p.installedVersion}${p.updateAvailable ? ` → 可升 v${p.version}` : ""}`
+          : `v${p.version || "1.0.0"}`;
+        const actionsHtml = !p.installed
+          ? `<button type="button" class="btn-solid sm" id="mktInstallBtn_${escapeHtml(pid)}" onclick="marketInstallCatalogPlugin('${encArg(pid)}')">按需安装</button>`
+          : `${p.updateAvailable ? `<button type="button" class="btn-solid sm" onclick="marketInstallCatalogPlugin('${encArg(pid)}')">⬆️ 升级</button>` : ""}
+             <button type="button" class="btn-ghost sm" onclick="marketTogglePlugin('${encArg(pid)}', ${!p.enabled})">${p.enabled ? "停用" : "启用"}</button>
+             <button type="button" class="btn-outline sm" style="color:var(--danger); border-color:rgba(220,38,38,0.35);" onclick="marketUninstallPlugin('${encArg(pid)}')">卸载</button>`;
+        return `
+          <div class="mkt-card ${MARKET_HIGHLIGHT_ID === pid ? "is-highlighted" : ""}" data-plugin-id="${escapeHtml(pid)}">
+            <div>
+              <div class="mkt-card-head">
+                <div style="min-width:0;">
+                  <div class="mkt-card-title">${escapeHtml(p.name || pid)}</div>
+                  <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(pid)} · ${escapeHtml(verTxt)}</div>
+                </div>
+                <div class="mkt-badge-row" style="flex-shrink:0;">
+                  ${tierBadge}
+                  ${catBadge}
+                  ${statusBadge}
+                </div>
+              </div>
+              <div class="mkt-card-desc" style="margin-top:6px;">${escapeHtml(p.description || "暂无说明")}</div>
+              <div class="mkt-card-meta" style="margin-top:6px;">
+                <span>👤 ${escapeHtml(p.author || "Community")}</span>
+                <span>⚙️ ${wfCount} 个工作流</span>
+                <span>💾 ${escapeHtml(marketFormatBytes(p.sizeBytes))}</span>
+              </div>
+              ${wfPills ? `<div class="mkt-pill-row" style="margin-top:7px;">${wfPills}</div>` : ""}
+              <div class="mkt-pill-row" style="margin-top:6px;">${permPills}</div>
+            </div>
+            <div class="mkt-card-actions">${actionsHtml}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderMarketSources() {
+      const box = document.getElementById("marketSourcesList");
+      const countPill = document.getElementById("marketSourcesCountPill");
+      if (countPill) countPill.textContent = `${MARKET_SOURCES.length} 个源`;
+      if (!box) return;
+      if (!MARKET_SOURCES.length) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">暂无插件源。</div>`;
+        return;
+      }
+      box.innerHTML = MARKET_SOURCES.map((s) => `
+        <div class="mkt-source-row">
+          <div style="min-width:0;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <strong>${escapeHtml(s.name || s.id)}</strong>
+              ${marketTierBadgeHtml(s.trustTier)}
+              ${s.builtin ? `<span class="pill mkt-pill-sm">内置默认</span>` : ""}
+            </div>
+            <div style="font-size:11px; color:var(--text-muted); word-break:break-all;">${escapeHtml(s.url || "")}</div>
+          </div>
+          ${s.builtin ? "" : `<button type="button" class="btn-ghost sm" onclick="marketRemoveSource('${encArg(s.id)}')">移除</button>`}
+        </div>
+      `).join("");
+    }
+
+    async function marketAfterMutationRefresh(toastMsg) {
+      await Promise.all([loadMarketCatalog(false), appuseRefreshWorkflowsList()]);
+      if (APPUSE_CURRENT_WF && !APPUSE_WORKFLOWS.some((w) => w.id === APPUSE_CURRENT_WF.id)) {
+        renderAppUseWorkflow(APPUSE_WORKFLOWS[0] || null);
+      }
+      if (toastMsg) showToast(toastMsg);
+    }
+
+    function openMarketPermModal(pendingPayload, info) {
+      const dlg = document.getElementById("mktPermDialog");
+      if (!dlg) return;
+      MARKET_PENDING_INSTALL = pendingPayload;
+      const perms = Array.isArray(info.permissions) ? info.permissions : [];
+      const tier = String(info.trustTier || "community").toLowerCase();
+      const tierText = tier === "official" ? "官方精选签名插件" : (tier === "local" ? "本地导入插件" : "社区插件（请确认来源可信）");
+      const metaBox = document.getElementById("mktPermMetaBox");
+      if (metaBox) {
+        metaBox.innerHTML = `
+          <strong>${escapeHtml(info.name || info.pluginId || "插件")}</strong>
+          <span class="pill mkt-pill-sm">v${escapeHtml(info.version || "1.0.0")}</span>
+          ${marketTierBadgeHtml(tier)}
+          <span style="color:var(--text-muted); font-size:12px;">${escapeHtml(info.author || "")}</span>
+        `;
+      }
+      const noticeBox = document.getElementById("mktPermTierNotice");
+      if (noticeBox) {
+        noticeBox.textContent = `信任级别：${tierText}。只有点击下方「确认授权并按需安装」后，系统才会把插件写入本地插件目录并激活工作流。`;
+      }
+      const listBox = document.getElementById("mktPermListBox");
+      if (listBox) {
+        const items = perms.map((perm) => `
+          <div class="mkt-source-row">
+            <span>🔐 <code>${escapeHtml(perm)}</code></span>
+            <span class="pill warn mkt-pill-sm">需明确授权</span>
+          </div>
+        `);
+        if (info.hasRunners) {
+          items.push(`
+            <div class="mkt-source-row">
+              <span>⚡ 包含可执行 Node Runner（仅限该插件自身工作流沙箱调用）</span>
+              <span class="pill mkt-pill-sm">runner</span>
+            </div>
+          `);
+        }
+        if (!items.length) {
+          items.push(`<div class="mkt-source-row"><span>🟢 该插件未声明额外高危权限</span></div>`);
+        }
+        listBox.innerHTML = items.join("");
+      }
+      dlg.returnValue = "";
+      if (!dlg.open) dlg.showModal();
+    }
+
+    function closeMarketPermModal() {
+      const dlg = document.getElementById("mktPermDialog");
+      if (dlg && dlg.open) dlg.close("cancel");
+      MARKET_PENDING_INSTALL = null;
+    }
+
+    async function confirmMarketPermInstall() {
+      if (!MARKET_PENDING_INSTALL) { closeMarketPermModal(); return; }
+      const payload = { ...MARKET_PENDING_INSTALL, approvePermissions: true };
+      const btn = document.getElementById("mktPermConfirmBtn");
+      const prev = btn ? btn.textContent : "✅ 确认授权并按需安装";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 正在校验并安装…"; }
+      try {
+        const { data } = await marketPostJson("/api/market/install", payload);
+        if (data?.ok) {
+          closeMarketPermModal();
+          await marketAfterMutationRefresh(`已安装插件：${data.plugin?.name || data.manifest?.name || payload.pluginId || ""}`);
+        } else {
+          showToast(data?.error || data?.error_code || "安装失败");
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = prev; }
+      }
+    }
+
+    async function marketInstallCatalogPlugin(encodedId) {
+      const pid = decodeURIComponent(encodedId || "");
+      const entry = MARKET_CATALOG.find((p) => p.id === pid);
+      const perms = Array.isArray(entry?.permissions) ? entry.permissions : [];
+      const hasRunners = Array.isArray(entry?.runners) ? entry.runners.length > 0 : Boolean(entry?.runners && Object.keys(entry.runners).length);
+      const payload = { pluginId: pid, sourceId: entry?.sourceId || undefined };
+      if (perms.length || hasRunners) {
+        openMarketPermModal(payload, {
+          pluginId: pid,
+          name: entry?.name || pid,
+          version: entry?.version || "1.0.0",
+          author: entry?.author || "",
+          trustTier: entry?.trustTier || "community",
+          permissions: perms,
+          hasRunners,
+        });
+        return;
+      }
+      await marketExecuteInstallPayload(payload);
+    }
+
+    async function marketExecuteInstallPayload(payload) {
+      const { data } = await marketPostJson("/api/market/install", payload);
+      if (data?.ok) {
+        await marketAfterMutationRefresh(`已安装插件：${data.plugin?.name || data.manifest?.name || ""}`);
+        return true;
+      }
+      if (data?.error_code === "PERMISSION_APPROVAL_REQUIRED") {
+        const mf = data.manifest || {};
+        openMarketPermModal(payload, {
+          pluginId: mf.id || payload.pluginId || "",
+          name: mf.name || mf.id || "待安装插件",
+          version: mf.version || "1.0.0",
+          author: mf.author || "",
+          trustTier: data.trustTier || mf.trustTier || "community",
+          permissions: data.requiredPermissions || mf.permissions || [],
+          hasRunners: Boolean(data.hasRunners),
+        });
+        return false;
+      }
+      showToast(data?.error || data?.error_code || "安装插件失败");
+      return false;
+    }
+
+    async function marketTogglePlugin(encodedId, enabled) {
+      const pid = decodeURIComponent(encodedId || "");
+      const { data } = await marketPostJson("/api/market/toggle", { pluginId: pid, enabled: Boolean(enabled) });
+      if (data?.ok) {
+        await marketAfterMutationRefresh(enabled ? `已启用插件 ${pid}` : `已停用插件 ${pid}`);
+      } else {
+        showToast(data?.error || "切换状态失败");
+      }
+    }
+
+    async function marketUninstallPlugin(encodedId) {
+      const pid = decodeURIComponent(encodedId || "");
+      const { data } = await marketPostJson("/api/market/uninstall", { pluginId: pid });
+      if (data?.ok) {
+        await marketAfterMutationRefresh(`已卸载并清理插件 ${pid}`);
+      } else {
+        showToast(data?.error || "卸载失败");
+      }
+    }
+
+    async function marketAddSource() {
+      const urlEl = document.getElementById("mktSourceUrlInput");
+      const nameEl = document.getElementById("mktSourceNameInput");
+      const tierEl = document.getElementById("mktSourceTierSelect");
+      const url = urlEl?.value?.trim() || "";
+      if (!url) { showToast("请先输入插件源 index.json URL 或本地路径"); return; }
+      const { data } = await marketPostJson("/api/market/sources", {
+        url,
+        name: nameEl?.value?.trim() || "",
+        trustTier: tierEl?.value || "community",
+      });
+      if (data?.ok) {
+        if (urlEl) urlEl.value = "";
+        if (nameEl) nameEl.value = "";
+        await loadMarketCatalog(false);
+        showToast("已添加插件源");
+      } else {
+        showToast(data?.error || "添加插件源失败");
+      }
+    }
+
+    async function marketRemoveSource(encodedId) {
+      const sid = decodeURIComponent(encodedId || "");
+      const { data } = await marketPostJson("/api/market/sources", { action: "remove", sourceId: sid });
+      if (data?.ok) {
+        await loadMarketCatalog(false);
+        showToast("已移除插件源");
+      } else {
+        showToast(data?.error || "移除插件源失败");
+      }
+    }
+
+    async function marketInstallFromLocation() {
+      const loc = document.getElementById("mktZipLocationInput")?.value?.trim() || "";
+      if (!loc) { showToast("请输入本地 .zip 路径或 HTTP(S) 下载链接"); return; }
+      const isHttp = /^https?:\/\//i.test(loc);
+      const ok = await marketExecuteInstallPayload(isHttp ? { url: loc } : { zipPath: loc });
+      if (ok) {
+        const inp = document.getElementById("mktZipLocationInput");
+        if (inp) inp.value = "";
+      }
+    }
+
+    function marketHandleZipUpload(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const resStr = String(reader.result || "");
+          const idx = resStr.indexOf("base64,");
+          const b64 = idx >= 0 ? resStr.slice(idx + 7) : resStr;
+          await marketExecuteInstallPayload({ zipBase64: b64, filename: file.name });
+        } finally {
+          if (inputEl) inputEl.value = "";
+        }
+      };
+      reader.onerror = () => {
+        showToast("读取本地 .zip 文件失败");
+        if (inputEl) inputEl.value = "";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function marketOpenAndFocusPlugin(encodedId) {
+      const pid = decodeURIComponent(encodedId || "");
+      MARKET_HIGHLIGHT_ID = pid;
+      toggleMarketPanel(true);
+      setMarketFilter("all", document.querySelector('#marketFilterPills [data-mkt-filter="all"]'));
+      const card = document.querySelector(`.mkt-card[data-plugin-id="${CSS.escape(pid)}"]`);
+      card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function marketRenderPackagerWorkflows() {
+      const box = document.getElementById("mktPkgWorkflowsList");
+      if (!box) return;
+      const locals = APPUSE_WORKFLOWS.filter((w) => w && w.source !== "plugin" && !w.pluginId);
+      if (!locals.length) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">当前暂无可打包的本地自建工作流；请先在上方通过「对话式自建」或「App-Use 流程工厂」创建至少 1 条工作流。</div>`;
+        marketUpdatePkgSelectedCount();
+        return;
+      }
+      const curId = APPUSE_CURRENT_WF?.id || "";
+      box.innerHTML = locals.map((wf, idx) => {
+        const hasRunner = (wf.steps || []).some((s) => s && s.action === "plugin_runner");
+        const checked = (curId && wf.id === curId) || (!curId && idx === 0);
+        return `
+          <label class="mkt-pkg-wf-item">
+            <input type="checkbox" class="mkt-pkg-wf-chk" value="${escapeHtml(wf.id)}" ${checked && !hasRunner ? "checked" : ""} ${hasRunner ? "disabled" : ""} onchange="marketUpdatePkgSelectedCount()" />
+            <span style="font-weight:600;">${escapeHtml(wf.name || wf.id)}</span>
+            <span style="font-size:11px; color:var(--text-muted);">(${escapeHtml(wf.id)} · ${(wf.steps || []).length}步${hasRunner ? " · 含 plugin_runner 不可二次打包" : ""})</span>
+          </label>
+        `;
+      }).join("");
+      marketUpdatePkgSelectedCount();
+    }
+
+    function marketUpdatePkgSelectedCount() {
+      const cnt = document.querySelectorAll(".mkt-pkg-wf-chk:checked").length;
+      const el = document.getElementById("mktPkgSelectedCount");
+      if (el) el.textContent = `已选 ${cnt} 个`;
+    }
+
+    function openMarketPackager() {
+      const dlg = document.getElementById("mktPackagerDialog");
+      if (!dlg) return;
+      marketRenderPackagerWorkflows();
+      const resBox = document.getElementById("mktPkgResultBox");
+      if (resBox && !MARKET_LAST_PACKAGED) resBox.hidden = true;
+      const statusEl = document.getElementById("mktPkgBuildStatus");
+      if (statusEl) statusEl.textContent = "";
+      dlg.returnValue = "";
+      if (!dlg.open) dlg.showModal();
+    }
+
+    function closeMarketPackager() {
+      const dlg = document.getElementById("mktPackagerDialog");
+      if (dlg && dlg.open) dlg.close("close");
+    }
+
+    async function marketBuildPackage() {
+      const wfIds = Array.from(document.querySelectorAll(".mkt-pkg-wf-chk:checked")).map((c) => c.value);
+      if (!wfIds.length) {
+        showToast("请至少勾选 1 个本地工作流");
+        return;
+      }
+      const pluginId = document.getElementById("mktPkgIdInput")?.value?.trim() || "";
+      const name = document.getElementById("mktPkgNameInput")?.value?.trim() || "";
+      const version = document.getElementById("mktPkgVersionInput")?.value?.trim() || "1.0.0";
+      const author = document.getElementById("mktPkgAuthorInput")?.value?.trim() || "Community Contributor";
+      const category = document.getElementById("mktPkgCategoryInput")?.value?.trim() || "custom-workflow";
+      const description = document.getElementById("mktPkgDescInput")?.value?.trim() || "";
+      if (!pluginId || !name) {
+        showToast("请填写 pluginId（kebab-case）和插件名称");
+        return;
+      }
+      const btn = document.getElementById("mktPkgBuildBtn");
+      const statusEl = document.getElementById("mktPkgBuildStatus");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 正在打包并校验…"; }
+      if (statusEl) statusEl.textContent = "";
+      try {
+        const { data } = await marketPostJson("/api/market/package", {
+          pluginId,
+          name,
+          version,
+          author,
+          category,
+          description,
+          trustTier: "community",
+          workflowIds: wfIds,
+        });
+        if (!data?.ok) {
+          const msg = data?.error || data?.error_code || "打包失败";
+          if (statusEl) statusEl.textContent = "❌ " + msg;
+          showToast(msg);
+          return;
+        }
+        MARKET_LAST_PACKAGED = data;
+        document.getElementById("mktPkgZipPath").textContent = data.zipPath || "";
+        document.getElementById("mktPkgSha256").textContent = data.sha256 || "";
+        document.getElementById("mktPkgSize").textContent = marketFormatBytes(data.sizeBytes);
+        document.getElementById("mktPkgCatalogPre").textContent = JSON.stringify(data.catalogEntry || {}, null, 2);
+        document.getElementById("mktPkgMarkdownPre").textContent = data.submissionMarkdown || "";
+        document.getElementById("mktPkgResultBox").hidden = false;
+        if (statusEl) statusEl.textContent = `✅ 已通过校验（${data.workflowCount || wfIds.length} 个工作流）`;
+        showToast("插件包已生成并通过安全校验");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "📦 打包插件"; }
+      }
+    }
+
+    async function marketTestInstallPackaged() {
+      if (!MARKET_LAST_PACKAGED?.zipPath) { showToast("请先打包生成插件包"); return; }
+      const ok = await marketExecuteInstallPayload({ zipPath: MARKET_LAST_PACKAGED.zipPath });
+      if (ok) {
+        closeMarketPackager();
+        toggleMarketPanel(true);
+      }
+    }
+
+    function marketCopyTextById(preId, toastMsg) {
+      const txt = document.getElementById(preId)?.textContent || "";
+      copyCallBriefText(txt, toastMsg);
+    }
+
+    (function initMarketDialogCloseHandlers() {
+      ["mktPermDialog", "mktPackagerDialog"].forEach((id) => {
+        const dlg = document.getElementById(id);
+        if (!dlg) return;
+        dlg.addEventListener("close", () => {
+          dlg.returnValue = "";
+          if (id === "mktPermDialog") MARKET_PENDING_INSTALL = null;
+        });
+      });
+    })();
+
     /* ---------- 朋友圈 AI 拟评 & 电话前一键速览 / 话术提词卡 ---------- */
     const MOMENTS_SUGGEST_ALT_POOL = {};
 
@@ -14720,6 +16199,486 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
         showToast("回归测试失败: " + (err.message || err));
       } finally {
         if (btn) btn.disabled = false;
+      }
+    }
+
+    /* ---------- 📋 填写业务信息调查问卷（Native <dialog> + :user-invalid ARIA 同步） ---------- */
+    const BS_DEFAULT_SCHEMA = {
+      industryOptions: ["定制家居/装修", "教育培训/课程", "企业服务/SaaS", "医美健康/个护", "美业/生活服务", "房产/置业顾问", "电商零售/品牌直营", "B2B 机械/供应链"],
+      targetCustomerOptions: ["新房业主/家庭决策人", "企业老板/高管/合伙人", "门店商家/代理商", "个人零售买家", "老客户复购/转介绍"],
+      coreAdvantageOptions: ["免费上门/一对一方案评估", "环保/正品资质保障", "价格透明无隐形增项", "当天响应与专属顾问对接", "支持试听/小样/试用体验", "老客户口碑与真实案例"],
+      pricePolicyOptions: [
+        { value: "先了解需求再报价", label: "先了解需求再报价（推荐）", desc: "先问清楚场景、规模与需求，再给对应方案报价。" },
+        { value: "支持区间参考报价", label: "先给参考区间 + 约定细聊", desc: "给出透明起步区间，再引导预约详细核算。" },
+        { value: "统一预约人工顾问报价", label: "统一引导加微信 / 转人工核算", desc: "复杂定制业务，报价统一交人工确认。" }
+      ],
+      replyToneOptions: [
+        { value: "亲切口语（像微信朋友聊，分短句少用书面腔）", label: "亲切自然口语（推荐）", sample: "「张总你好呀～看到你刚问新房衣柜，大概做多少平米呀？我先帮你粗算个参考」" },
+        { value: "专业顾问（严谨条理，重资质数据与方案说明）", label: "专业严谨顾问", sample: "「您好，我们主推 ENF 级实木多层板，支持先出 3D 图和清单，方便先看下您的户型吗？」" },
+        { value: "简洁干练（直奔重点，少寒暄高效率推进）", label: "简洁高效率", sample: "「收到～主要看什么场景？发下需求或预算，直接帮你配最省心的方案。」" },
+        { value: "热情服务（多用礼貌回应与陪伴感，适合消费品/美业）", label: "热情贴心客服", sample: "「欢迎欢迎呀！你眼光真好～现在正好有体验名额，我先把适合你的款式发你挑挑～」" }
+      ],
+      forbiddenRuleOptions: [
+        "禁止未确认直接承诺最低价、额外打折或赠品",
+        "禁止出现一二三点长篇书面清单或明显AI机器人腔",
+        "禁止私自承诺合同条款、退款保底或超范围交付时间",
+        "禁止夸大效果或贬低同行竞品"
+      ],
+      leadChannelOptions: [
+        { value: "微信直聊", label: "微信私域直聊", remark: "" },
+        { value: "抖音引流", label: "抖音私信引流", remark: "抖音引流-" },
+        { value: "飞书", label: "飞书客户对接", remark: "飞书引流-" },
+        { value: "钉钉", label: "钉钉客户群/私聊", remark: "钉钉引流-" },
+        { value: "企业微信", label: "企业微信协同", remark: "企微引流-" },
+        { value: "小红书", label: "小红书私信获客", remark: "小红书引流-" },
+        { value: "线下转介绍", label: "门店/老客转介绍", remark: "转介绍-" }
+      ]
+    };
+
+    const BS_STATE = { schema: BS_DEFAULT_SCHEMA, initialized: false, loadedOnce: false, autoRemarkValue: "" };
+    const BS_FLAGGED = new WeakSet();
+    const BS_ANNOUNCED = new WeakSet();
+    let BS_ANNOUNCE_TIMER = null;
+    let BS_ANNOUNCED_FIELD = null;
+
+    function bsLinkErrorAria(el, shown) {
+      const errorId = el?.dataset?.error;
+      if (!errorId) return;
+      const ids = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter((id) => id && id !== errorId);
+      if (shown) ids.push(errorId);
+      if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
+      else el.removeAttribute("aria-describedby");
+    }
+
+    function bsAnnounceFieldError(el) {
+      const announcer = document.getElementById("formStatusAnnouncer");
+      const errNode = el?.dataset?.error ? document.getElementById(el.dataset.error) : null;
+      if (!announcer || !errNode) return;
+      const lbl = el.labels?.[0] ? `${String(el.labels[0].textContent || "").trim()}：` : "";
+      clearTimeout(BS_ANNOUNCE_TIMER);
+      announcer.textContent = "";
+      BS_ANNOUNCED_FIELD = el;
+      BS_ANNOUNCE_TIMER = setTimeout(() => {
+        announcer.textContent = lbl + String(errNode.textContent || "").trim();
+      }, 350);
+    }
+
+    function bsSyncFieldAria(el, announce = false) {
+      if (!el || !el.matches || !el.matches("input, select, textarea")) return;
+      let isInvalid = false;
+      try {
+        isInvalid = el.matches(":user-invalid") || el.classList.contains("user-invalid-fallback");
+      } catch (e) {
+        isInvalid = el.classList.contains("user-invalid-fallback");
+      }
+      if (isInvalid) {
+        if (announce && !BS_ANNOUNCED.has(el)) {
+          bsAnnounceFieldError(el);
+          BS_ANNOUNCED.add(el);
+        }
+        el.setAttribute("aria-invalid", "true");
+        bsLinkErrorAria(el, true);
+        BS_FLAGGED.add(el);
+      } else if (BS_FLAGGED.has(el) || el.getAttribute("aria-invalid") !== "true") {
+        el.setAttribute("aria-invalid", "false");
+        bsLinkErrorAria(el, false);
+        BS_FLAGGED.delete(el);
+        BS_ANNOUNCED.delete(el);
+        if (BS_ANNOUNCED_FIELD === el) {
+          clearTimeout(BS_ANNOUNCE_TIMER);
+          const announcer = document.getElementById("formStatusAnnouncer");
+          if (announcer) announcer.textContent = "";
+        }
+      }
+    }
+
+    function bsSplitList(raw) {
+      return String(raw || "").split(/[,，;\n]+/).map((s) => s.trim()).filter(Boolean);
+    }
+
+    function bsToggleChipBtn(btn) {
+      if (!btn) return;
+      btn.classList.toggle("is-active");
+      updateBusinessSurveyProgress();
+    }
+
+    function bsSelectIndustryChip(val) {
+      const inp = document.getElementById("bsIndustryCategory");
+      if (inp) {
+        inp.value = val;
+        inp.classList.remove("user-invalid-fallback");
+        bsSyncFieldAria(inp, false);
+      }
+      syncBusinessSurveyIndustryChipState();
+      updateBusinessSurveyProgress();
+    }
+
+    function syncBusinessSurveyIndustryChipState() {
+      const cur = (document.getElementById("bsIndustryCategory")?.value || "").trim();
+      document.querySelectorAll("#bsIndustryChips .bs-chip-btn").forEach((btn) => {
+        btn.classList.toggle("is-active", (btn.dataset.val || "") === cur);
+      });
+    }
+
+    function bsToggleChannelChip(btn) {
+      if (!btn) return;
+      btn.classList.toggle("is-active");
+      const remInp = document.getElementById("bsDefaultRemarkPrefix");
+      if (remInp) {
+        const curRem = remInp.value.trim();
+        if (!curRem || curRem === BS_STATE.autoRemarkValue) {
+          const activeRem = Array.from(document.querySelectorAll("#bsChannelChips .bs-chip-btn.is-active"))
+            .map((el) => el.dataset.remark || "")
+            .find((r) => Boolean(r));
+          if (activeRem) {
+            remInp.value = activeRem;
+            BS_STATE.autoRemarkValue = activeRem;
+          }
+        }
+      }
+      updateBusinessSurveyProgress();
+    }
+
+    function bsSelectToneCard(radioEl) {
+      document.querySelectorAll("#bsToneCards .bs-radio-card").forEach((card) => {
+        const inp = card.querySelector('input[type="radio"]');
+        card.classList.toggle("is-selected", Boolean(inp && inp.checked));
+      });
+      const errBox = document.getElementById("bsReplyTone-error");
+      if (errBox && radioEl?.checked) errBox.style.display = "none";
+      updateBusinessSurveyProgress();
+    }
+
+    function initBusinessSurveyUiControls(schema) {
+      const sc = schema && schema.industryOptions ? schema : BS_DEFAULT_SCHEMA;
+      BS_STATE.schema = sc;
+
+      const indBox = document.getElementById("bsIndustryChips");
+      if (indBox) {
+        indBox.innerHTML = (sc.industryOptions || []).map((opt) => (
+          `<button type="button" class="bs-chip-btn" data-val="${escapeHtml(opt)}" onclick="bsSelectIndustryChip(this.dataset.val)">${escapeHtml(opt)}</button>`
+        )).join("");
+      }
+      const custBox = document.getElementById("bsCustomerChips");
+      if (custBox) {
+        custBox.innerHTML = (sc.targetCustomerOptions || []).map((opt) => (
+          `<button type="button" class="bs-chip-btn" data-val="${escapeHtml(opt)}" onclick="bsToggleChipBtn(this)">${escapeHtml(opt)}</button>`
+        )).join("");
+      }
+      const advBox = document.getElementById("bsAdvantageChips");
+      if (advBox) {
+        advBox.innerHTML = (sc.coreAdvantageOptions || []).map((opt) => (
+          `<button type="button" class="bs-chip-btn" data-val="${escapeHtml(opt)}" onclick="bsToggleChipBtn(this)">${escapeHtml(opt)}</button>`
+        )).join("");
+      }
+      const polSel = document.getElementById("bsPricePolicy");
+      if (polSel) {
+        const prev = polSel.value;
+        polSel.innerHTML = `<option value="">暂不指定（沿用默认策略）</option>` + (sc.pricePolicyOptions || []).map((p) => (
+          `<option value="${escapeHtml(p.value)}">${escapeHtml(p.label)}</option>`
+        )).join("");
+        if (prev) polSel.value = prev;
+      }
+      const toneBox = document.getElementById("bsToneCards");
+      if (toneBox) {
+        toneBox.innerHTML = (sc.replyToneOptions || []).map((t, idx) => (
+          `<label class="bs-radio-card">
+            <div style="display:flex; align-items:center; gap:6px; font-weight:600;">
+              <input type="radio" name="bsReplyTone" value="${escapeHtml(t.value)}" ${idx === 0 ? "required" : ""} style="width:auto;" onchange="bsSelectToneCard(this)" />
+              <span>${escapeHtml(t.label)}</span>
+            </div>
+            <div style="font-size:11px; color:var(--text-muted); line-height:1.45;">${escapeHtml(t.sample || "")}</div>
+          </label>`
+        )).join("");
+      }
+      const forbBox = document.getElementById("bsForbiddenChips");
+      if (forbBox) {
+        forbBox.innerHTML = (sc.forbiddenRuleOptions || []).map((opt) => (
+          `<button type="button" class="bs-chip-btn" data-val="${escapeHtml(opt)}" onclick="bsToggleChipBtn(this)">${escapeHtml(opt)}</button>`
+        )).join("");
+      }
+      const chBox = document.getElementById("bsChannelChips");
+      if (chBox) {
+        chBox.innerHTML = (sc.leadChannelOptions || []).map((ch) => (
+          `<button type="button" class="bs-chip-btn" data-val="${escapeHtml(ch.value)}" data-remark="${escapeHtml(ch.remark || "")}" onclick="bsToggleChannelChip(this)">${escapeHtml(ch.label)}</button>`
+        )).join("");
+      }
+
+      if (!BS_STATE.initialized) {
+        BS_STATE.initialized = true;
+        const dlg = document.getElementById("businessSurveyDialog");
+        const form = document.getElementById("businessSurveyForm");
+        if (dlg && !("closedBy" in HTMLDialogElement.prototype)) {
+          const outside = (e) => {
+            const r = dlg.getBoundingClientRect();
+            return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+          };
+          let pressedOutside = false;
+          dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+          dlg.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dlg.close(); });
+        }
+        if (form) {
+          const supportsUserInvalid = typeof CSS !== "undefined" && CSS.supports && CSS.supports("selector(:user-invalid)");
+          const dirtyMap = new WeakMap();
+          form.querySelectorAll("input, select, textarea").forEach((el) => {
+            if (!el.hasAttribute("aria-invalid")) el.setAttribute("aria-invalid", "false");
+          });
+          form.addEventListener("blur", (e) => {
+            const el = e.target;
+            if (!supportsUserInvalid && el.checkValidity) {
+              const st = dirtyMap.get(el) || { interacted: false, blurred: false };
+              st.blurred = true;
+              dirtyMap.set(el, st);
+              if (st.interacted) {
+                el.classList.toggle("user-invalid-fallback", !el.validity.valid);
+              }
+            }
+            bsSyncFieldAria(el, true);
+          }, true);
+          form.addEventListener("input", (e) => {
+            const el = e.target;
+            if (el.classList && el.classList.contains("user-invalid-fallback") && el.checkValidity && el.validity.valid) {
+              el.classList.remove("user-invalid-fallback");
+            }
+            if (!supportsUserInvalid && el.checkValidity) {
+              const st = dirtyMap.get(el) || { interacted: false, blurred: false };
+              st.interacted = true;
+              dirtyMap.set(el, st);
+              if (st.blurred) el.classList.toggle("user-invalid-fallback", !el.validity.valid);
+            }
+            if (el.hasAttribute("aria-invalid")) bsSyncFieldAria(el, false);
+          });
+          form.addEventListener("change", (e) => {
+            bsSyncFieldAria(e.target, true);
+          }, true);
+          form.addEventListener("invalid", (e) => {
+            const el = e.target;
+            if (!supportsUserInvalid) el.classList.add("user-invalid-fallback");
+            BS_ANNOUNCED.add(el);
+            bsSyncFieldAria(el, false);
+          }, true);
+        }
+      }
+    }
+
+    function collectBusinessSurveyPayload() {
+      const chipVals = (sel) => Array.from(document.querySelectorAll(sel + " .bs-chip-btn.is-active")).map((b) => b.dataset.val || "").filter(Boolean);
+      const mergeList = (sel, customId) => {
+        const out = [];
+        const seen = new Set();
+        [...chipVals(sel), ...bsSplitList(document.getElementById(customId)?.value || "")].forEach((v) => {
+          const k = v.toLowerCase();
+          if (!seen.has(k)) { seen.add(k); out.push(v); }
+        });
+        return out;
+      };
+      const checkedTone = document.querySelector('input[name="bsReplyTone"]:checked')?.value || "";
+      return {
+        businessName: (document.getElementById("bsBusinessName")?.value || "").trim(),
+        ownerName: (document.getElementById("bsOwnerName")?.value || "").trim(),
+        industryCategory: (document.getElementById("bsIndustryCategory")?.value || "").trim(),
+        productSummary: (document.getElementById("bsProductSummary")?.value || "").trim(),
+        replyTone: String(checkedTone || "").trim(),
+        ownerAliases: bsSplitList(document.getElementById("bsOwnerAliases")?.value || ""),
+        targetCustomers: mergeList("#bsCustomerChips", "bsTargetCustomersCustom"),
+        coreAdvantages: mergeList("#bsAdvantageChips", "bsCoreAdvantagesCustom"),
+        pricePolicy: (document.getElementById("bsPricePolicy")?.value || "").trim(),
+        priceRange: (document.getElementById("bsPriceRange")?.value || "").trim(),
+        commonFaqs: (document.getElementById("bsCommonFaqs")?.value || "").trim(),
+        forbiddenRules: mergeList("#bsForbiddenChips", "bsForbiddenCustom"),
+        greetingTemplate: (document.getElementById("bsGreetingTemplate")?.value || "").trim(),
+        leadChannels: chipVals("#bsChannelChips"),
+        defaultRemarkPrefix: (document.getElementById("bsDefaultRemarkPrefix")?.value || "").trim(),
+        testContacts: bsSplitList(document.getElementById("bsTestContacts")?.value || ""),
+      };
+    }
+
+    function updateBusinessSurveyProgress() {
+      const d = collectBusinessSurveyPayload();
+      const reqKeys = ["businessName", "ownerName", "industryCategory", "productSummary", "replyTone"];
+      const optKeys = ["ownerAliases", "targetCustomers", "coreAdvantages", "pricePolicy", "priceRange", "commonFaqs", "forbiddenRules", "greetingTemplate", "leadChannels"];
+      const filledReq = reqKeys.filter((k) => Boolean(String(d[k] || "").trim())).length;
+      const filledOpt = optKeys.filter((k) => Array.isArray(d[k]) ? d[k].length > 0 : Boolean(String(d[k] || "").trim())).length;
+      const pct = Math.round(((filledReq * 2 + filledOpt) / (reqKeys.length * 2 + optKeys.length)) * 100);
+
+      const txtEl = document.getElementById("bsCompletionText");
+      if (txtEl) txtEl.textContent = `完成度：${pct}%（必填 ${filledReq}/${reqKeys.length} · 选填 ${filledOpt}/${optKeys.length}）`;
+      const barEl = document.getElementById("bsCompletionBar");
+      if (barEl) barEl.style.width = `${pct}%`;
+      const pillEl = document.getElementById("bsStatusPill");
+      if (pillEl) {
+        const done = filledReq === reqKeys.length;
+        pillEl.textContent = done ? "✅ 必填已齐全" : `还差 ${reqKeys.length - filledReq} 项必填`;
+        pillEl.className = "pill " + (done ? "ok" : "");
+      }
+      const previewEl = document.getElementById("bsGreetingLivePreview");
+      if (previewEl) {
+        const biz = d.businessName || "我们公司";
+        const own = d.ownerName || "专属顾问";
+        const tpl = d.greetingTemplate || `你好呀，我是${biz}的${own}，很高兴认识你，有什么需求随时发我～`;
+        previewEl.textContent = "效果预览：" + tpl.replace(/\{businessName\}/g, biz).replace(/\{ownerName\}/g, own);
+      }
+    }
+
+    function updateBusinessSurveyBadge(completion) {
+      const badge = document.getElementById("topBusinessSurveyBadge");
+      if (!badge || !completion) return;
+      badge.hidden = false;
+      if (completion.completed) {
+        badge.textContent = `已填 ${completion.percent ?? 100}%`;
+        badge.classList.add("is-done");
+      } else {
+        badge.textContent = `待填 ${completion.filledRequired ?? 0}/${completion.totalRequired ?? 5}`;
+        badge.classList.remove("is-done");
+      }
+    }
+
+    function populateBusinessSurveyForm(survey) {
+      const sv = survey && typeof survey === "object" ? survey : {};
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v || ""); };
+      setVal("bsBusinessName", sv.businessName);
+      setVal("bsOwnerName", sv.ownerName);
+      setVal("bsIndustryCategory", sv.industryCategory);
+      setVal("bsProductSummary", sv.productSummary);
+      setVal("bsOwnerAliases", (sv.ownerAliases || []).join(", "));
+      setVal("bsPricePolicy", sv.pricePolicy);
+      setVal("bsPriceRange", sv.priceRange);
+      setVal("bsCommonFaqs", sv.commonFaqs);
+      setVal("bsGreetingTemplate", sv.greetingTemplate);
+      setVal("bsDefaultRemarkPrefix", sv.defaultRemarkPrefix);
+      setVal("bsTestContacts", (sv.testContacts || []).join(", "));
+      syncBusinessSurveyIndustryChipState();
+
+      const applyMultiChips = (poolSel, customId, vals) => {
+        const list = Array.isArray(vals) ? vals : [];
+        const presetSet = new Set();
+        document.querySelectorAll(poolSel + " .bs-chip-btn").forEach((btn) => {
+          const val = btn.dataset.val || "";
+          presetSet.add(val);
+          btn.classList.toggle("is-active", list.includes(val));
+        });
+        const extras = list.filter((v) => !presetSet.has(v));
+        if (customId) setVal(customId, extras.join(", "));
+      };
+      applyMultiChips("#bsCustomerChips", "bsTargetCustomersCustom", sv.targetCustomers);
+      applyMultiChips("#bsAdvantageChips", "bsCoreAdvantagesCustom", sv.coreAdvantages);
+      applyMultiChips("#bsForbiddenChips", "bsForbiddenCustom", sv.forbiddenRules);
+      applyMultiChips("#bsChannelChips", "", sv.leadChannels);
+
+      document.querySelectorAll('input[name="bsReplyTone"]').forEach((r) => {
+        r.checked = Boolean(sv.replyTone && r.value === sv.replyTone);
+        r.closest(".bs-radio-card")?.classList.toggle("is-selected", r.checked);
+      });
+      updateBusinessSurveyProgress();
+    }
+
+    function fillBusinessSurveyFaqExample() {
+      const el = document.getElementById("bsCommonFaqs");
+      if (!el) return;
+      el.value = "常规交付需要多久？| 确认方案后一般 15–25 天完成交付\n支持先看案例或预约体验吗？| 支持的，可以先发行业案例并安排顾问一对一沟通";
+      updateBusinessSurveyProgress();
+    }
+
+    async function loadBusinessSurveyStatus() {
+      try {
+        const { data } = await apiJson("/api/business-survey");
+        if (data?.ok) {
+          if (data.schema) BS_STATE.schema = data.schema;
+          updateBusinessSurveyBadge(data.completion);
+        }
+      } catch (e) { /* ignore background status error */ }
+    }
+
+    async function openBusinessSurveyModal() {
+      const dlg = document.getElementById("businessSurveyDialog");
+      if (!dlg) return;
+      initBusinessSurveyUiControls(BS_STATE.schema);
+      const banner = document.getElementById("bsSyncBanner");
+      if (banner) banner.hidden = true;
+      const errTone = document.getElementById("bsReplyTone-error");
+      if (errTone) errTone.style.display = "none";
+      if (!dlg.open) dlg.showModal();
+      try {
+        const { data } = await apiJson("/api/business-survey");
+        if (data?.ok) {
+          initBusinessSurveyUiControls(data.schema || BS_STATE.schema);
+          populateBusinessSurveyForm(data.survey || {});
+          updateBusinessSurveyBadge(data.completion);
+          BS_STATE.loadedOnce = true;
+        }
+      } catch (e) {
+        updateBusinessSurveyProgress();
+      }
+    }
+
+    function closeBusinessSurveyModal() {
+      const dlg = document.getElementById("businessSurveyDialog");
+      if (dlg && dlg.open) dlg.close();
+    }
+
+    async function submitBusinessSurveyForm(event) {
+      if (event) event.preventDefault();
+      const form = document.getElementById("businessSurveyForm");
+      const statusMsg = document.getElementById("bsInlineStatusMsg");
+      const errTone = document.getElementById("bsReplyTone-error");
+
+      let firstInvalid = null;
+      const reqIds = ["bsBusinessName", "bsOwnerName", "bsIndustryCategory", "bsProductSummary"];
+      reqIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const ok = el.checkValidity();
+        if (!ok) {
+          el.classList.add("user-invalid-fallback");
+          bsSyncFieldAria(el, false);
+          if (!firstInvalid) firstInvalid = el;
+        }
+      });
+
+      const checkedTone = document.querySelector('input[name="bsReplyTone"]:checked');
+      if (!checkedTone) {
+        if (errTone) errTone.style.display = "block";
+        const firstRadio = document.querySelector('input[name="bsReplyTone"]');
+        if (!firstInvalid && firstRadio) firstInvalid = firstRadio;
+      } else if (errTone) {
+        errTone.style.display = "none";
+      }
+
+      if (firstInvalid) {
+        firstInvalid.focus();
+        bsAnnounceFieldError(firstInvalid);
+        if (statusMsg) statusMsg.textContent = "❌ 请先完成标有「必填」的 5 个基础问题后再提交。";
+        showToast("请先补全标红的必填项目");
+        return;
+      }
+
+      const payload = collectBusinessSurveyPayload();
+      const btn = document.getElementById("bsSubmitBtn");
+      const prevTxt = btn ? btn.textContent : "✅ 保存并一键同步全部配置";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 正在写入并同步全库…"; }
+      try {
+        const { status, data } = await wfagentPostJson("/api/business-survey", payload);
+        if (status !== 200 || !data?.ok) {
+          throw new Error(data?.error || "保存业务调查问卷失败");
+        }
+        updateBusinessSurveyBadge(data.completion);
+        const banner = document.getElementById("bsSyncBanner");
+        const sync = data.synced || {};
+        if (banner) {
+          banner.hidden = false;
+          banner.innerHTML = `<strong>🎉 业务信息已保存并一键同步生效！</strong><div style="margin-top:3px;">已写入/更新知识库 <strong>${escapeHtml(sync.knowledgeEntries ?? 0)}</strong> 条档案与问答、激活红线约束 <strong>${escapeHtml(sync.negativeConstraints ?? 0)}</strong> 条、标记测试小号 <strong>${escapeHtml(sync.testContacts ?? 0)}</strong> 个${sync.funnelUpdated ? "，并已同步引流打招呼语与默认备注前缀" : ""}。</div>`;
+          const bodyEl = document.querySelector("#businessSurveyDialog .bs-dialog-body");
+          if (bodyEl) bodyEl.scrollTop = 0;
+        }
+        if (statusMsg) statusMsg.textContent = `✅ 已同步完成（完整度 ${data.completion?.percent ?? 100}%），随时可关闭窗口。`;
+        showToast("业务信息已保存并同步到知识库、风格护栏与引流话术");
+        await loadOverview(false);
+      } catch (err) {
+        const errText = err?.message || String(err || "提交失败");
+        if (statusMsg) statusMsg.textContent = "❌ " + errText;
+        showToast(errText);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = prevTxt; }
       }
     }
   </script>

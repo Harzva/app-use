@@ -1,0 +1,199 @@
+{
+  "captured_at_step": "Step 4 (audit gates baseline refresh)",
+  "findings": {
+    "config/app_use_runs.jsonl": {
+      "hardcoded_user_path": 5
+    },
+    "config/plugin_market_state.json": {
+      "hardcoded_user_path": 2
+    },
+    "config/plugins/xiaohongshu-content-publisher/README.md": {
+      "hardcoded_user_path": 1
+    },
+    "docs/DEVELOPER_GUIDE.md": {
+      "hardcoded_user_path": 6
+    },
+    "docs/webot-live-candidate.md": {
+      "hardcoded_user_path": 1
+    },
+    "exports/articles/20261115-144431_以为谷歌AI只有Gemini？-开完Ultra套餐才发现，背后全是隐藏福利！/metadata.json": {
+      "hardcoded_user_path": 4
+    },
+    "logs/agent_tasks.jsonl": {
+      "hardcoded_user_path": 6
+    },
+    "logs/audit.jsonl": {
+      "hardcoded_user_path": 92
+    },
+    "logs/benchmark_report.json": {
+      "hardcoded_user_path": 3
+    },
+    "logs/botstudio_integration_bundle.json": {
+      "hardcoded_user_path": 14
+    },
+    "logs/contacts/openbot_9b386b_history.json": {
+      "hardcoded_user_path": 4
+    },
+    "logs/contacts/心安_1a882b_history.json": {
+      "hardcoded_user_path": 4
+    },
+    "logs/kimi_acceptance_report.md": {
+      "hardcoded_user_path": 1
+    },
+    "logs/kimi_scenario_discussion.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/kimi_scenario_discussion.md": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/img_1794758620161.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/img_1794758628728.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/img_1794758638083.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/link_39b6b605a1_1794758527.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/link_39b6b605a1_1794758769.json": {
+      "hardcoded_user_path": 2
+    },
+    "logs/media_analyses/link_9d9c154a13_1794758517.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/link_9d9c154a13_1794758732.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/media_analyses/link_d7b3438d97_1794758752.json": {
+      "hardcoded_user_path": 2
+    },
+    "logs/media_analyses/vid_1794758651067.json": {
+      "hardcoded_user_path": 3
+    },
+    "logs/media_link_analyses.jsonl": {
+      "hardcoded_user_path": 9
+    },
+    "logs/monitor_events.jsonl": {
+      "hardcoded_user_path": 20
+    },
+    "logs/monitor_state.json": {
+      "hardcoded_user_path": 2
+    },
+    "logs/soul_memory_profiles.json": {
+      "hardcoded_user_path": 1
+    },
+    "logs/wechat_management_report.json": {
+      "hardcoded_user_path": 20
+    },
+    "logs/wechat_management_report.md": {
+      "hardcoded_user_path": 17
+    },
+    "logs/xin_an_dispatch_dm.json": {
+      "hardcoded_user_path": 2
+    },
+    "logs/xin_an_dispatch_openbot.json": {
+      "hardcoded_user_path": 4
+    },
+    "logs/xin_an_instruction_analysis.json": {
+      "hardcoded_user_path": 6
+    },
+    "logs/xin_an_multimodal_report.json": {
+      "hardcoded_user_path": 13
+    },
+    "market/dsh-agent-plugin-catalog-entry.json": {
+      "hardcoded_user_path": 1
+    },
+    "market_packs/xiaohongshu-content-publisher/README.md": {
+      "hardcoded_user_path": 1
+    },
+    "native/wechat_recommend_preview.swift": {
+      "hardcoded_user_path": 1,
+      "secret_assignment": 2
+    },
+    "openspec/changes/self-authoring-workflow-agent/design.md": {
+      "hardcoded_user_path": 1
+    },
+    "openspec/changes/self-authoring-workflow-agent/tasks.md": {
+      "hardcoded_user_path": 1
+    },
+    "openspec/changes/workflow-plugin-market/design.md": {
+      "hardcoded_user_path": 1
+    },
+    "scripts/capture_user_guide_screenshots.py": {
+      "hardcoded_user_path": 2
+    },
+    "tests/test_34_moments_feed.py": {
+      "cn_mobile": 2
+    },
+    "tests/test_36_call_brief.py": {
+      "openai_key": 2
+    },
+    "tests/test_38_self_training_pipeline.py": {
+      "cn_mobile": 4,
+      "hardcoded_user_path": 1,
+      "wxid_literal": 1
+    },
+    "tests/test_38_tenant_profile_and_sales_pack.py": {
+      "hardcoded_user_path": 2
+    },
+    "tests/test_40_v3_integration.py": {
+      "cn_mobile": 2
+    },
+    "tests/test_app_use_studio.py": {
+      "hardcoded_user_path": 2
+    },
+    "tests/test_business_survey.py": {
+      "hardcoded_user_path": 1
+    },
+    "tests/test_douyin_wechat_funnel.py": {
+      "cn_mobile": 13,
+      "wxid_literal": 3
+    },
+    "tests/test_omni_channels.py": {
+      "cn_mobile": 2
+    },
+    "tests/test_read_plane_webhook.py": {
+      "wxid_literal": 3
+    },
+    "tests/test_wechat_control.py": {
+      "openai_key": 2
+    },
+    "tests/test_workflow_agent_v31.py": {
+      "hardcoded_user_path": 1
+    },
+    "tests/test_workflow_chat_v32.py": {
+      "hardcoded_user_path": 1
+    },
+    "tests/test_workflow_market.py": {
+      "hardcoded_user_path": 2,
+      "openai_key": 1
+    },
+    "vendor/magpie/README.md": {
+      "secret_assignment": 1
+    },
+    "vendor/magpie/magpie-manager.js": {
+      "secret_assignment": 1
+    },
+    "vendor/magpie/openbot-magpie.js": {
+      "secret_assignment": 1
+    },
+    "vendor/salescrm/engine/identity/directory.py": {
+      "wxid_literal": 1
+    },
+    "vendor/salescrm/engine/models/base.py": {
+      "wxid_literal": 2
+    },
+    "wechat_control/magpie_provider_hub.py": {
+      "secret_assignment": 1
+    },
+    "wechat_control/web_console.py": {
+      "cn_mobile": 1,
+      "secret_assignment": 1
+    }
+  },
+  "note": "counts only; no literal secret, token or phone number is stored",
+  "schema": "wechatbot-privacy-baseline/v1"
+}

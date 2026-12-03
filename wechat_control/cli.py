@@ -12,6 +12,7 @@ from typing import Any, List, Optional
 from .auth_gate import ALL_CAPABILITIES, READ_ONLY_CAPABILITIES, StudioPluginUnauthorizedError
 from .engine import WeChatControlEngine
 from .mcp_server import WeChatMCPServer, serve_http
+from .wecom_bot import add_parser as add_wecom_bot_parser, run_command as run_wecom_bot_command
 
 
 def _print_json(data: Any) -> int:
@@ -58,6 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Inspect current WeChat process, windows, and active chat title.")
     sub.add_parser("sessions", help="List visible WeChat sessions via AX or Vision OCR fallback.")
+
+    add_wecom_bot_parser(sub)
 
     p_live = sub.add_parser(
         "inspect-live",
@@ -428,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bridge.add_argument("--status", action="store_true", help="Return standalone + DSH + Bot Studio integration status.")
     p_bridge.add_argument("--compile-dsh", action="store_true", help="Compile dsh.plugin.json via dsh2codex into 4-Tab preset & page.")
     p_bridge.add_argument("--export-bundle", action="store_true", help="Export unified botstudio_integration_bundle.json.")
-    p_bridge.add_argument("--install", action="store_true", help="Install WeChat Bot.app to /Users/mac/Applications and register inside Bot Studio.")
+    p_bridge.add_argument("--install", action="store_true", help="Install WeChat Bot.app to ~/Applications and register inside Bot Studio.")
     p_bridge.add_argument("--open-app", action="store_true", help="Launch standalone WeChat Bot.app after install.")
     p_bridge.add_argument("--open-botstudio", action="store_true", help="Launch Bot Studio.app after install.")
     p_bridge.add_argument("--out", default=None, help="Optional output path for integration bundle JSON.")
@@ -545,12 +548,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_wfa.add_argument("--ignore-human-guard", action="store_true", help="Ignore human input guard during controlled verification.")
     p_wfa.add_argument("--no-inspect", action="store_true", help="Skip initial live window probe.")
 
+    p_mkt = sub.add_parser(
+        "market",
+        help="Open Workflow Plugin Market (list, installed, install, toggle, uninstall, add-source, validate, package).",
+    )
+    p_mkt.add_argument(
+        "market_action",
+        choices=["list", "installed", "sources", "install", "toggle", "uninstall", "add-source", "remove-source", "validate", "package"],
+        help="Plugin market action.",
+    )
+    p_mkt.add_argument("--plugin-id", default="", help="Plugin ID (for install, toggle, uninstall, package).")
+    p_mkt.add_argument("--source-id", default="", help="Catalog source ID.")
+    p_mkt.add_argument("--category", default="", help="Category filter for market list.")
+    p_mkt.add_argument("--trust-tier", default="", help="Trust tier (official|community|local) for list/add-source/package.")
+    p_mkt.add_argument("--url", default="", help="Plugin zip URL or custom catalog source URL.")
+    p_mkt.add_argument("--zip", dest="zip_path", default="", help="Local .zip path or plugin directory.")
+    p_mkt.add_argument("--approve-permissions", action="store_true", help="Approve declared plugin permissions on install.")
+    p_mkt.add_argument("--enable", action="store_true", help="Enable plugin (for toggle).")
+    p_mkt.add_argument("--disable", action="store_true", help="Disable plugin (for toggle).")
+    p_mkt.add_argument("--name", default="", help="Plugin or source display name.")
+    p_mkt.add_argument("--version", default="1.0.0", help="Plugin version for package.")
+    p_mkt.add_argument("--description", default="", help="Plugin description for package.")
+    p_mkt.add_argument("--author", default="", help="Plugin author for package.")
+    p_mkt.add_argument("--tags", default="", help="Comma-separated tags for package.")
+    p_mkt.add_argument("--workflow-id", action="append", default=[], help="Workflow ID to include in package (repeatable).")
+    p_mkt.add_argument("--output-dir", default="", help="Output directory for packaged .zip.")
+    p_mkt.add_argument("--publish-registry", default="", help="Local registry root path to publish packaged plugin.")
+
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "wecom-bot":
+        return run_wecom_bot_command(args)
+
     engine = WeChatControlEngine()
 
     try:
@@ -1036,7 +1069,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return _print_json(engine.compile_dsh_plugin_for_botstudio())
             return _print_json(engine.get_botstudio_bridge_status())
         if args.command == "launch-app":
-            installed_app = Path("/Users/mac/Applications/WeChat Bot.app")
+            installed_app = engine._resolve_user_app_path("WeChat Bot.app")
             app_bundle = (
                 installed_app
                 if (installed_app / "Contents" / "MacOS" / "wechat-studio-app").is_file()
@@ -1232,6 +1265,64 @@ def main(argv: Optional[List[str]] = None) -> int:
                     params=parsed_params,
                 )
             )
+        if args.command == "market":
+            act = args.market_action
+            if act == "list":
+                return _print_json(
+                    engine.market_list_catalog(
+                        category=args.category or None,
+                        trust_tier=args.trust_tier or None,
+                    )
+                )
+            if act == "installed":
+                return _print_json(engine.market_list_installed())
+            if act == "sources":
+                return _print_json(engine.market_list_sources())
+            if act == "add-source":
+                return _print_json(
+                    engine.market_add_source(
+                        args.url,
+                        name=args.name,
+                        source_id=args.source_id,
+                        trust_tier=args.trust_tier or "community",
+                    )
+                )
+            if act == "remove-source":
+                return _print_json(engine.market_remove_source(args.source_id))
+            if act == "validate":
+                return _print_json(engine.market_validate_plugin(zip_path=args.zip_path or None))
+            if act == "install":
+                return _print_json(
+                    engine.market_install_plugin(
+                        plugin_id=args.plugin_id or None,
+                        source_id=args.source_id or None,
+                        url=args.url or None,
+                        zip_path=args.zip_path or None,
+                        approve_permissions=bool(args.approve_permissions),
+                    )
+                )
+            if act == "toggle":
+                enabled_val = False if args.disable else True
+                return _print_json(engine.market_toggle_plugin(args.plugin_id, enabled_val))
+            if act == "uninstall":
+                return _print_json(engine.market_uninstall_plugin(args.plugin_id))
+            if act == "package":
+                tags_list = [t.strip() for t in str(args.tags or "").split(",") if t.strip()]
+                return _print_json(
+                    engine.market_package_plugin(
+                        plugin_id=args.plugin_id,
+                        name=args.name or args.plugin_id,
+                        version=args.version or "1.0.0",
+                        description=args.description,
+                        author=args.author,
+                        category=args.category or "custom-workflow",
+                        trust_tier=args.trust_tier or "community",
+                        tags=tags_list,
+                        workflow_ids=args.workflow_id or None,
+                        output_dir=args.output_dir or None,
+                        publish_to_registry_path=args.publish_registry or None,
+                    )
+                )
         parser.print_help()
         return 2
     except StudioPluginUnauthorizedError as exc:

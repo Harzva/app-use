@@ -53,4 +53,4 @@ description: "Meta-RPA Generalization Skill for macOS: turn ANY unseen desktop a
 ## 安全红线（必须严格遵守）
 1. 任何未经用户确认的高风险动作（外发消息、支付、删除、提交表单）必须在关键步骤保留 `pause_for_human`。
 2. 实机运行始终尊重 `HumanActivityGuard`；用户键鼠活跃时立即让路。
-3. 导出 Skill 与截图存证统一存放在 `/Volumes/SanDisk/Builds/WeChatBot/`，不写内盘垃圾缓存。
+3. 导出 Skill 与截图存证统一存放在 `$WECHAT_BOT_ARTIFACT_ROOT`（默认应用快照目录），不写内盘垃圾缓存。

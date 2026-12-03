@@ -1,0 +1,106 @@
+{
+  "id": "wf-xhs-publish-video",
+  "version": 1,
+  "name": "小红书发布视频笔记",
+  "goal": "将本地短视频与可选 3:4 封面上传至小红书创作者服务平台，填写去 AI 味标题、正文与话题标签，先经 shadow/prepublish 校验与截图确认，再按 confirmLive 决定是否实发。",
+  "summary": "小红书视频笔记发布流程：本地媒体与 xhs-publisher 合规/频控审计 -> ego-browser 创作平台上传填稿设封面 -> 人工门禁确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "小红书创作者服务平台",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "videoPath",
+      "label": "视频文件路径",
+      "defaultValue": "",
+      "required": true,
+      "description": "本地 MP4/MOV 视频绝对路径（单视频轨、单音轨 AAC）"
+    },
+    {
+      "name": "coverPath",
+      "label": "封面图片路径（可选）",
+      "defaultValue": "",
+      "required": false,
+      "description": "可选自定义 3:4 封面图片路径（PNG/JPG）"
+    },
+    {
+      "name": "title",
+      "label": "笔记标题 (1-20字)",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向真实用户的 1-20 字自然口语标题"
+    },
+    {
+      "name": "body",
+      "label": "笔记正文",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向真实用户的自然口语正文（<=300字，无 Markdown 符号）"
+    },
+    {
+      "name": "hashtags",
+      "label": "话题标签",
+      "defaultValue": "",
+      "required": false,
+      "description": "0-4 个话题标签（如 #养宠日常 #宠物看护）"
+    },
+    {
+      "name": "saveDraft",
+      "label": "暂存草稿 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "prepublish 模式下设为 true 则点击暂存离开；默认 false 保持预览页打开供截图与人工核验"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认实发 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅停留在发布前预览与截图；设为 true 才会点击发布"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 ego_browser:creator.xiaohongshu.com 与 cli:xhs-publisher",
+    "已在 Ego Lite 登录小红书创作者服务平台（若未登录或遇到安全验证将立即 handOff）",
+    "通过 xhs-publisher validate-copy 与 rate-status 门禁"
+  ],
+  "safetyGates": [
+    "shadow 模式仅做本地文件、ffprobe 音视频轨与 xhs-publisher 文案/频控审计，不启动浏览器",
+    "confirmLive 默认为 false（prepublish 模式），只上传、填稿与截图，绝不点击发布",
+    "遇到登录二维码、短信校验或滑块验证立即 handOff 给人工处理，严禁绕过"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行小红书视频笔记发布 Runner",
+      "description": "校验媒体、去 AI 味文案与频控门禁，并在 prepublish/live 模式下经 ego-browser 填写创作者平台表单。",
+      "runner": "xhs_runner",
+      "command": "publish-video",
+      "mutating": true,
+      "params": {
+        "videoPath": "{{videoPath}}",
+        "coverPath": "{{coverPath}}",
+        "title": "{{title}}",
+        "body": "{{body}}",
+        "hashtags": "{{hashtags}}",
+        "saveDraft": "{{saveDraft}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验小红书预览与发布确认",
+      "description": "请查看保存的截图与 Ego Lite 预览页；confirmLive=false 时当前未外发，确认主页头像/简介与内容无误后再以 confirmLive=true 执行实发。",
+      "message": "请核对小红书创作者服务平台填写预览与截图。若需正式发布，请将 confirmLive 设为 true 后确认执行。"
+    }
+  ],
+  "verification": "xhs_runner 返回 ok=true，shadow/prepublish 校验通过并产出可核验预览截图（live 模式下确认发布成功）。"
+}

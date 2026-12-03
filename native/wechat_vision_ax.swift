@@ -33,6 +33,130 @@ func failJSON(_ message: String, code: String = "error", extra: [String: Any] = 
     writeJSON(payload, exitCode: exitCode)
 }
 
+// MARK: - JSONL Helpers (daemon-safe: never exit, one compact line, flushed)
+
+/// 单行紧凑 JSON（daemon JSONL 协议）。CLI 的 `writeJSON` 保持 prettyPrinted 不变。
+func jsonLine(_ object: [String: Any]) -> String {
+    let options: JSONSerialization.WritingOptions = [.sortedKeys]
+    if let data = try? JSONSerialization.data(withJSONObject: object, options: options),
+       let str = String(data: data, encoding: .utf8) {
+        return str
+    }
+    return "{\"ok\":false,\"error\":\"json_serialization_failed\"}"
+}
+
+/// 构造错误 payload，供 daemon 的只读命令使用（绝不调用 exit）。
+func errorPayload(_ message: String, code: String, extra: [String: Any] = [:]) -> [String: Any] {
+    var payload: [String: Any] = [
+        "ok": false,
+        "error_code": code,
+        "error": message,
+    ]
+    for (k, v) in extra {
+        payload[k] = v
+    }
+    return payload
+}
+
+/// 向 stdout 写一行 JSON 并立即 fflush；daemon 日志一律走 stderr。
+func emitJSONLine(_ object: [String: Any]) {
+    let line = jsonLine(object) + "\n"
+    _ = line.withCString { cstr in
+        fputs(cstr, stdout)
+    }
+    fflush(stdout)
+}
+
+func daemonLog(_ message: String) {
+    let line = "[wechat-vision-ax daemon] \(message)\n"
+    _ = line.withCString { cstr in
+        fputs(cstr, stderr)
+    }
+    fflush(stderr)
+}
+
+/// daemon 中所有只读命令共用的 --app 前置校验：命中非法值就返回错误 payload，
+/// 避免走到 `resolveTargetApp` / `scanAppsAndWindows` 里的 `failJSON`（会 exit）。
+func invalidAppPayload(_ options: [String: String]) -> [String: Any]? {
+    guard let rawOpt = options["app"], !rawOpt.isEmpty else { return nil }
+    let raw = rawOpt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if raw == "auto" || raw == "all" || raw == "omni" || raw == "channels" || AppKind.fromCLI(raw) != nil {
+        return nil
+    }
+    return errorPayload(
+        "Unsupported --app value '\(rawOpt)'. Expected wechat|wecom|feishu|dingtalk|xiaohongshu|douyin|auto|all|omni|channels.",
+        code: "invalid_argument"
+    )
+}
+
+// MARK: - Short-lived daemon read caches
+
+/// The daemon is serialized, so these caches do not need a lock. They only suppress
+/// duplicate reads that arrive while one monitor cycle is still settling. The short
+/// lifetimes keep status and window-change detection fresh for ordinary callers.
+private let statusCacheTTLNs: UInt64 = 250_000_000
+private var statusCacheAtNs: UInt64 = 0
+private var statusCacheKey = ""
+private var statusCachePayload: [String: Any]?
+
+private struct DHashCacheEntry {
+    let atNs: UInt64
+    let requestKey: String
+    let windowKey: String
+    let payload: [String: Any]
+}
+
+private let dHashCacheTTLNs: UInt64 = 300_000_000
+private var dHashCache: DHashCacheEntry?
+
+private struct OCRCacheEntry {
+    let signature: String
+    let key: String
+    let imageWidth: Int
+    let imageHeight: Int
+    let elements: [[String: Any]]
+}
+
+private var ocrCache: OCRCacheEntry?
+
+@inline(__always)
+private func monotonicNowNs() -> UInt64 {
+    DispatchTime.now().uptimeNanoseconds
+}
+
+private func readCacheKey(flags: Set<String>, options: [String: String]) -> String {
+    let flagPart = flags.sorted().joined(separator: ",")
+    let optionPart = options.sorted { $0.key < $1.key }
+        .map { "\($0.key)=\($0.value)" }
+        .joined(separator: "&")
+    return "\(flagPart)|\(optionPart)"
+}
+
+private func loadStatusCache(flags: Set<String>, options: [String: String]) -> [String: Any]? {
+    // A caller asking for the current chat title must observe a fresh AX/OCR read.
+    guard flags.isEmpty, options["with-chat-title"] == nil else { return nil }
+    let now = monotonicNowNs()
+    let key = readCacheKey(flags: flags, options: options)
+    guard let payload = statusCachePayload,
+          key == statusCacheKey,
+          now >= statusCacheAtNs,
+          now - statusCacheAtNs <= statusCacheTTLNs else {
+        return nil
+    }
+    var hit = payload
+    hit["statusCached"] = true
+    hit["statusCacheAgeMs"] = (Double(now - statusCacheAtNs) / 1_000_000.0 * 10.0).rounded() / 10.0
+    return hit
+}
+
+private func storeStatusCache(_ payload: [String: Any], flags: Set<String>, options: [String: String]) -> [String: Any] {
+    guard flags.isEmpty, options["with-chat-title"] == nil else { return payload }
+    statusCacheAtNs = monotonicNowNs()
+    statusCacheKey = readCacheKey(flags: flags, options: options)
+    statusCachePayload = payload
+    return payload
+}
+
 // MARK: - CLI Arg Parser
 
 func parseArgs() -> (command: String, flags: Set<String>, options: [String: String]) {
@@ -310,7 +434,8 @@ private func collectAXWindowMeta(pid: pid_t) -> [AXWindowMeta] {
 func listAppWindows(
     for kind: AppKind,
     apps: [NSRunningApplication]? = nil,
-    rawWindowList: [[String: Any]]? = nil
+    rawWindowList: [[String: Any]]? = nil,
+    enrichAX: Bool = true
 ) -> [WindowCandidate] {
     let targetApps = apps ?? findRunningApps(for: kind)
     guard !targetApps.isEmpty else { return [] }
@@ -357,7 +482,7 @@ func listAppWindows(
     guard !rawEntries.isEmpty else { return [] }
 
     let hasMainNamedTitle = rawEntries.contains { kind.mainTitles.contains($0.cgTitle) }
-    let needsAXEnrichment = AXIsProcessTrusted() && (!hasMainNamedTitle || rawEntries.contains { $0.cgTitle.isEmpty })
+    let needsAXEnrichment = enrichAX && AXIsProcessTrusted() && (!hasMainNamedTitle || rawEntries.contains { $0.cgTitle.isEmpty })
     var axMetaByPID: [pid_t: [AXWindowMeta]] = [:]
     if needsAXEnrichment {
         for pid in Set(rawEntries.map { $0.pid }) {
@@ -410,9 +535,12 @@ func listAppWindows(
         var score = -1.0
         if kind.mainTitles.contains(entry.resolvedTitle) {
             score = 100_000_000.0 + entry.area
-        } else if kind.mainTitles.contains(where: { !entry.resolvedTitle.isEmpty && entry.resolvedTitle.localizedCaseInsensitiveContains($0) }) && entry.raw.w >= 640 {
+        } else if kind != .wechat && kind.mainTitles.contains(where: { !entry.resolvedTitle.isEmpty && entry.resolvedTitle.localizedCaseInsensitiveContains($0) }) && entry.raw.w >= 640 {
             score = 60_000_000.0 + entry.area
-        } else if entry.axSubrole == "AXStandardWindow" && entry.raw.w >= 640 && entry.raw.h >= 440 {
+        } else if (kind != .wechat || entry.resolvedTitle.isEmpty) &&
+                    entry.axSubrole == "AXStandardWindow" && entry.raw.w >= 640 && entry.raw.h >= 440 {
+            // WeChat pop-outs are standard AX windows too. A chat title is not
+            // evidence of a main window, even when it is the largest window.
             score = 45_000_000.0 + entry.area
         } else if entry.resolvedTitle.isEmpty && (entry.axSubrole == "AXStandardWindow" || entry.raw.w >= 680 || resolvedEntries.count == 1) {
             score = 30_000_000.0 + (entry.axSubrole == "AXStandardWindow" ? 5_000_000.0 : 0.0) + entry.area
@@ -988,6 +1116,185 @@ func runVisionOCR(cgImage: CGImage, languages: [String] = ["zh-Hans", "en-US"]) 
     return items
 }
 
+// MARK: - In-memory RGB sampling (zero PNG on disk, zero /usr/bin/sips)
+
+/// 纯内存 RGB 采样器：把 CGImage 画到一块 CFData 支撑的 deviceRGB 位图上下文，
+/// 再直接用 CFDataGetBytePtr 读字节。零 PNG 落盘、零 /usr/bin/sips 子进程。
+///
+/// 注意：CGWindowListCreateImage 返回的 CGImage dataProvider 是窗口色彩空间（本机实测
+/// alphaInfo=premultipliedFirst 的原始字节），与 live_inspector.py 用 sips 解 PNG->BMP
+/// 得到的 sRGB 值不一致；经 deviceRGB 上下文转换后逐点像素值与 sips/BMP 完全一致。
+/// 行 0 = 图像顶部，与 Vision OCR 输出的左上原点 bbox/center 坐标语义一致。
+final class InlineRGBSampler {
+    private let cfData: CFData
+    private let base: UnsafePointer<UInt8>
+    private let bytesPerRow: Int
+    let width: Int
+    let height: Int
+
+    init?(image: CGImage) {
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else { return nil }
+        let bpr = w * 4
+        guard let mutable = CFDataCreateMutable(nil, bpr * h) else { return nil }
+        CFDataSetLength(mutable, bpr * h)
+        guard let bytes = CFDataGetMutableBytePtr(mutable),
+              let ctx = CGContext(
+                  data: bytes,
+                  width: w,
+                  height: h,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bpr,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.flush()
+        self.cfData = mutable as CFData
+        guard let ptr = CFDataGetBytePtr(self.cfData) else { return nil }
+        self.base = ptr
+        self.width = w
+        self.height = h
+        self.bytesPerRow = bpr
+    }
+
+    func sample(_ x: Double, _ y: Double) -> (Int, Int, Int)? {
+        let xi = max(0, min(width - 1, Int(x.rounded())))
+        let yi = max(0, min(height - 1, Int(y.rounded())))
+        let idx = yi * bytesPerRow + xi * 4
+        guard idx + 2 < CFDataGetLength(cfData) else { return nil }
+        return (Int(base[idx]), Int(base[idx + 1]), Int(base[idx + 2]))
+    }
+}
+
+/// 与 live_inspector._is_wechat_green_rgb 完全相同的阈值。
+@inline(__always)
+func isWeChatGreenRGB(_ rgb: (Int, Int, Int)?) -> Bool {
+    guard let (r, g, b) = rgb else { return false }
+    return (g - r) >= 22 && (g - b) >= 18 && g >= 95
+}
+
+/// 与 live_inspector._is_wechat_badge_red_rgb 完全相同的阈值。
+@inline(__always)
+func isWeChatBadgeRedRGB(_ rgb: (Int, Int, Int)?) -> Bool {
+    guard let (r, g, b) = rgb else { return false }
+    return r >= 205 && g <= 105 && b <= 105 && (r - max(g, b)) >= 110
+}
+
+/// 复刻 live_inspector.WeChatLiveInspector.classify_line_direction 的 4 点绿气泡采样：
+/// (max(splitX+12, bx-4), cy) / (midX, max(49, by-3)) /
+/// (min(winW-18, rightPx+8), cy) / (midX, bottomPx+3)，命中 >= 1 视为自发送。
+func inlineBubbleGreen(
+    _ el: [String: Any], sampler: InlineRGBSampler, splitX: Double, winW: Double
+) -> (green: Bool, hits: Int, samples: [[Int]]) {
+    guard let center = el["center"] as? [String: Int],
+          let bbox = el["bbox"] as? [String: Int] else {
+        return (false, 0, [])
+    }
+    let cx = Double(center["x"] ?? 0)
+    let cy = Double(center["y"] ?? 0)
+    let bx = Double(bbox["x"] ?? Int(cx))
+    let by = Double(bbox["y"] ?? Int(cy))
+    let bw = Double(bbox["width"] ?? 0)
+    let bh = Double(bbox["height"] ?? 0)
+    let rightPx = bw > 0 ? bx + bw : cx
+    let bottomPx = bh > 0 ? by + bh : cy + 8.0
+    let leftFloor = splitX > 0 ? splitX + 12.0 : 8.0
+    let midX = bw > 0 ? bx + bw * 0.5 : cx
+    let points = [
+        (max(leftFloor, bx - 4.0), cy),
+        (midX, max(49.0, by - 3.0)),
+        (min(winW - 18.0, rightPx + 8.0), cy),
+        (midX, bottomPx + 3.0),
+    ]
+    var hits = 0
+    var samples: [[Int]] = []
+    for (px, py) in points {
+        let rgb = sampler.sample(px, py)
+        if isWeChatGreenRGB(rgb) { hits += 1 }
+        if let rgb = rgb { samples.append([rgb.0, rgb.1, rgb.2]) }
+    }
+    return (hits >= 1, hits, samples)
+}
+
+/// 复刻 live_inspector._cluster_session_rows 的未读红点采样：
+/// avatar_x = clamp(title_bbox_x - 48, 64, 80)，avatar_y = center_y - 20，
+/// 在 avatar + (30,34,38) x (2,5,8) 九点采样，命中 >= 2 视为有红点。
+func inlineBadgeRedLeft(_ el: [String: Any], sampler: InlineRGBSampler) -> (red: Bool, hits: Int, samples: [[Int]]) {
+    guard let center = el["center"] as? [String: Int],
+          let bbox = el["bbox"] as? [String: Int] else {
+        return (false, 0, [])
+    }
+    let cx = Double(center["x"] ?? 0)
+    let cy = Double(center["y"] ?? 0)
+    let bx = Double(bbox["x"] ?? Int(cx))
+    let avatarX = max(64.0, min(80.0, bx - 48.0))
+    let avatarY = cy - 20.0
+    var hits = 0
+    var samples: [[Int]] = []
+    for dx in [30.0, 34.0, 38.0] {
+        for dy in [2.0, 5.0, 8.0] {
+            let rgb = sampler.sample(avatarX + dx, avatarY + dy)
+            if isWeChatBadgeRedRGB(rgb) { hits += 1 }
+            if let rgb = rgb { samples.append([rgb.0, rgb.1, rgb.2]) }
+        }
+    }
+    return (hits >= 2, hits, samples)
+}
+
+/// 把内存采样结果随元素返回；Python 侧见到这些字段即跳过 sips/BMP 采样器。
+func attachInlineColors(
+    to elements: inout [[String: Any]], sampler: InlineRGBSampler, splitX: Double, winW: Double
+) {
+    for idx in elements.indices {
+        let green = inlineBubbleGreen(elements[idx], sampler: sampler, splitX: splitX, winW: winW)
+        elements[idx]["bubbleGreen"] = green.green
+        elements[idx]["bubbleGreenHits"] = green.hits
+        elements[idx]["bubbleGreenSamples"] = green.samples
+        let red = inlineBadgeRedLeft(elements[idx], sampler: sampler)
+        elements[idx]["badgeRedLeft"] = red.red
+        elements[idx]["badgeRedHits"] = red.hits
+        elements[idx]["badgeRedSamples"] = red.samples
+    }
+}
+
+/// 与 live_inspector.WeChatLiveInspector._split_x 相同的会话列/聊天区分界。
+func weChatSplitX(_ winW: Double) -> Double {
+    return max(218.0, min(310.0, winW * 0.38))
+}
+
+enum CaptureRegion: String {
+    case sessionList = "session_list"
+    case chatPane = "chat_pane"
+    case full = "full"
+}
+
+/// ROI 裁剪矩形（图像像素）。只做水平裁剪，避免 CGImage 原点方向歧义；
+/// 返回 x 方向的像素偏移，供 OCR 后把元素坐标还原为整图坐标。
+func regionCrop(image: CGImage, region: CaptureRegion, winW: Double, winH: Double) -> (rect: CGRect, offsetX: Int)? {
+    guard region != .full else { return nil }
+    let sx = Double(image.width) / max(winW, 1.0)
+    let sh = Double(image.height) / max(winH, 1.0)
+    let split = weChatSplitX(winW)
+    let x0: Double
+    let x1: Double
+    switch region {
+    case .sessionList:
+        x0 = 60.0; x1 = split
+    case .chatPane:
+        x0 = split; x1 = winW
+    case .full:
+        return nil
+    }
+    let rx = max(0.0, min(Double(image.width) - 1.0, x0 * sx))
+    let rw = min(Double(image.width) - rx, (x1 - x0) * sx)
+    let rh = Double(image.height)
+    guard rw > 4.0, rh > 4.0 else { return nil }
+    let _ = sh // 保留 y 方向缩放占位，未来支持垂直 ROI 时使用
+    return (CGRect(x: rx, y: 0, width: rw, height: rh), Int(rx.rounded()))
+}
+
 func captureWindowImage(_ window: WindowCandidate, nominalResolution: Bool = false) -> CGImage? {
     let options: CGWindowImageOption = nominalResolution
         ? [.boundsIgnoreFraming, .nominalResolution]
@@ -1053,6 +1360,43 @@ func computeDHash64(_ image: CGImage) -> String {
                 bitIndex -= 1
             }
         }
+    }
+    return String(format: "%016llx", hash)
+}
+
+/// Compact content fingerprint for suppressing duplicate OCR requests. This keeps the
+/// source image at its native Retina resolution and only downsamples a copy used for
+/// comparison. The signature complements dHash with a byte-level sample so a small
+/// text change is unlikely to reuse stale OCR results.
+func computeImageSignature(_ image: CGImage) -> String {
+    let sw = 64
+    let sh = 64
+    var buf = [UInt8](repeating: 255, count: sw * sh)
+    let colorSpace = CGColorSpaceCreateDeviceGray()
+    guard let ctx = CGContext(
+        data: &buf,
+        width: sw,
+        height: sh,
+        bitsPerComponent: 8,
+        bytesPerRow: sw,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else {
+        return "0000000000000000"
+    }
+    ctx.setFillColor(gray: 1.0, alpha: 1.0)
+    ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+    ctx.interpolationQuality = .medium
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: sw, height: sh))
+
+    var hash: UInt64 = 1469598103934665603
+    hash ^= UInt64(image.width)
+    hash &*= 1099511628211
+    hash ^= UInt64(image.height)
+    hash &*= 1099511628211
+    for byte in buf {
+        hash ^= UInt64(byte)
+        hash &*= 1099511628211
     }
     return String(format: "%016llx", hash)
 }
@@ -1565,7 +1909,12 @@ func ensureWeChatMainWindow() -> (app: NSRunningApplication?, windows: [WindowCa
 
 // MARK: - Subcommands
 
-func cmdStatus(flags: Set<String> = [], options: [String: String] = [:]) {
+/// 纯-builder 版本：不写 stdout、不 exit，供 daemon 复用；CLI 由 cmdStatus 包装。
+func buildStatusPayload(flags: Set<String> = [], options: [String: String] = [:]) -> [String: Any] {
+    if let invalid = invalidAppPayload(options) { return invalid }
+    if let cached = loadStatusCache(flags: flags, options: options) {
+        return cached
+    }
     let (requestedApp, targetKind) = resolveTargetApp(options: options, allowWindowLookupWhenOmitted: false)
     let axTrusted = AXIsProcessTrusted()
     let scTrusted = CGPreflightScreenCaptureAccess()
@@ -1593,6 +1942,7 @@ func cmdStatus(flags: Set<String> = [], options: [String: String] = [:]) {
     var payload: [String: Any] = [
         "ok": true,
         "reviewedSendProtocol": 1,
+        "audioAttachmentProtocol": 1,
         "appId": targetKind.appId,
         "appLabel": targetKind.appLabel,
         "appBundleID": app?.bundleIdentifier ?? targetKind.bundleID,
@@ -1601,6 +1951,11 @@ func cmdStatus(flags: Set<String> = [], options: [String: String] = [:]) {
         "accessibilityTrusted": axTrusted,
         "postEventTrusted": postTrusted,
         "screenCaptureTrusted": scTrusted,
+        // daemon 自检字段（snake_case，供 Step 3 读平面握手使用）
+        "screen_capture_ok": scTrusted,
+        "ax_ok": axTrusted,
+        "daemonProtocol": 1,
+        "inlineColorsSupported": true,
         "wechatRunning": app != nil,
         "wechatFrontmost": frontOK,
         "frontmostApp": frontDesc,
@@ -1634,12 +1989,20 @@ func cmdStatus(flags: Set<String> = [], options: [String: String] = [:]) {
                 payload["currentChatSource"] = "vision_ocr"
             }
         }
+        // 窗口不可渲染时给读平面明确状态码；只做 O(1) 判断，不增加 status 热调用延迟。
+        let renderable = scTrusted && !windows.isEmpty
+        payload["windowRenderable"] = renderable
+        payload["windowRenderingStatus"] = renderable ? "ok" : "window_not_renderable"
     }
 
-    writeJSON(payload)
+    return storeStatusCache(payload, flags: flags, options: options)
 }
 
-private func scanAppsAndWindows(options: [String: String]) -> (
+func cmdStatus(flags: Set<String> = [], options: [String: String] = [:]) {
+    writeJSON(buildStatusPayload(flags: flags, options: options))
+}
+
+private func scanAppsAndWindows(options: [String: String], enrichAX: Bool = true) -> (
     requestedApp: String,
     resolvedApp: String?,
     appsOut: [[String: Any]],
@@ -1673,7 +2036,7 @@ private func scanAppsAndWindows(options: [String: String]) -> (
     for kind in kinds {
         let runningApps = findRunningApps(for: kind)
         let bestApp = findBestRunningApp(for: kind)
-        let wins = listAppWindows(for: kind, apps: runningApps, rawWindowList: rawList)
+        let wins = listAppWindows(for: kind, apps: runningApps, rawWindowList: rawList, enrichAX: enrichAX)
         let (frontOK, _) = isAppFrontmost(kind)
         var appDict: [String: Any] = [
             "appId": kind.appId,
@@ -1696,7 +2059,8 @@ private func scanAppsAndWindows(options: [String: String]) -> (
     return (rawApp.isEmpty ? "all" : rawApp, resolvedApp, appsOut, windows)
 }
 
-func cmdListAppWindows(flags: Set<String> = [], options: [String: String]) {
+func buildListAppWindowsPayload(flags: Set<String> = [], options: [String: String]) -> [String: Any] {
+    if let invalid = invalidAppPayload(options) { return invalid }
     let scan = scanAppsAndWindows(options: options)
     let withDHash = flags.contains("with-dhash")
         || ["1", "true", "yes"].contains((options["with-dhash"] ?? "").lowercased())
@@ -1728,15 +2092,39 @@ func cmdListAppWindows(flags: Set<String> = [], options: [String: String]) {
     if let resolved = scan.resolvedApp {
         payload["resolvedApp"] = resolved
     }
-    writeJSON(payload)
+    return payload
 }
 
-func cmdDHashWindows(options: [String: String]) {
+func cmdListAppWindows(flags: Set<String> = [], options: [String: String]) {
+    writeJSON(buildListAppWindowsPayload(flags: flags, options: options))
+}
+
+func buildDHashWindowsPayload(options: [String: String]) -> [String: Any] {
+    if let invalid = invalidAppPayload(options) { return invalid }
     guard CGPreflightScreenCaptureAccess() else {
-        failJSON("Screen Recording permission (CGPreflightScreenCaptureAccess) is not granted.", code: "screen_capture_denied")
+        return errorPayload("Screen Recording permission (CGPreflightScreenCaptureAccess) is not granted.", code: "screen_capture_denied")
+    }
+    let freshRequested = ["1", "true", "yes"].contains((options["fresh"] ?? "").lowercased())
+    let requestKey = readCacheKey(flags: [], options: options)
+    let requestStartedNs = monotonicNowNs()
+    if !freshRequested,
+       let cached = dHashCache,
+       cached.requestKey == requestKey,
+       requestStartedNs >= cached.atNs,
+       requestStartedNs - cached.atNs <= dHashCacheTTLNs {
+        var hit = cached.payload
+        hit["dhashCached"] = true
+        hit["dhashCacheAgeMs"] = (Double(requestStartedNs - cached.atNs) / 1_000_000.0 * 10.0).rounded() / 10.0
+        hit["elapsedMs"] = 0.0
+        return hit
     }
     let t0 = DispatchTime.now()
-    let scan = scanAppsAndWindows(options: options)
+    // dHash only needs CGWindow IDs and bounds. Skipping AX title enrichment removes
+    // several round trips through Electron's accessibility tree from this hot path.
+    let scan = scanAppsAndWindows(options: options, enrichAX: false)
+    let windowKey = scan.requestedApp + "|" + scan.windows.map { win in
+        "\(win.windowID):\(win.pid):\(win.x):\(win.y):\(win.width):\(win.height)"
+    }.joined(separator: ",")
     let windowsOut: [[String: Any]] = scan.windows.map { win in
         let dh = captureWindowDHash(win)
         var dict = win.toDict()
@@ -1752,12 +2140,23 @@ func cmdDHashWindows(options: [String: String]) {
         "requestedApp": scan.requestedApp,
         "count": windowsOut.count,
         "elapsedMs": (elapsedMs * 10.0).rounded() / 10.0,
+        "dhashCached": false,
         "windows": windowsOut,
     ]
     if let resolved = scan.resolvedApp {
         payload["resolvedApp"] = resolved
     }
-    writeJSON(payload)
+    dHashCache = DHashCacheEntry(
+        atNs: monotonicNowNs(),
+        requestKey: requestKey,
+        windowKey: windowKey,
+        payload: payload
+    )
+    return payload
+}
+
+func cmdDHashWindows(options: [String: String]) {
+    writeJSON(buildDHashWindowsPayload(options: options))
 }
 
 func cmdAXTree(options: [String: String]) {
@@ -1917,13 +2316,34 @@ func cmdOCR(options: [String: String]) {
     }
 }
 
-func cmdCaptureOCR(options: [String: String], allowActivation: Bool = true) {
+/// 纯-builder 版本：不写 stdout、不 exit，供 daemon 复用。
+/// 默认参数（region=full, scale=native, 无 inline-colors）与旧 CLI 行为一致。
+func buildCaptureOCRPayload(options: [String: String], allowActivation: Bool = true) -> [String: Any] {
+    if let invalid = invalidAppPayload(options) { return invalid }
     guard CGPreflightScreenCaptureAccess() else {
-        failJSON("Screen Recording permission (CGPreflightScreenCaptureAccess) is not granted.", code: "screen_capture_denied")
+        return errorPayload("Screen Recording permission (CGPreflightScreenCaptureAccess) is not granted.", code: "screen_capture_denied")
     }
     let (_, targetKind) = resolveTargetApp(options: options, allowWindowLookupWhenOmitted: true)
     let reqWindowID = options["window-id"].flatMap { UInt32($0) }
     let reqWindowTitle = options["window-title"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    // --scale native|1x：默认 native（原生 Retina 分辨率）；1x 仅作 A/B 对比。
+    let scaleMode = (options["scale"] ?? "native").lowercased()
+    guard scaleMode == "native" || scaleMode == "1x" else {
+        return errorPayload("Unsupported --scale value '\(scaleMode)'. Expected native|1x.", code: "invalid_argument")
+    }
+    // --region session_list|chat_pane|full：默认 full 以兼容旧行为。
+    let regionRaw = (options["region"] ?? "full").lowercased()
+    guard let region = CaptureRegion(rawValue: regionRaw) else {
+        return errorPayload("Unsupported --region value '\(regionRaw)'. Expected session_list|chat_pane|full.", code: "invalid_argument")
+    }
+    // --inline-colors：Swift 内直接从 CGImage 字节采样；成功时不写 PNG、不调 sips。
+    let inlineRequested: Bool = {
+        if let raw = options["inline-colors"] {
+            return !["0", "false", "no"].contains(raw.lowercased())
+        }
+        return false
+    }()
 
     var app = findBestRunningApp(for: targetKind)
     var windows: [WindowCandidate] = app != nil ? listWindows(for: targetKind) : []
@@ -1937,71 +2357,142 @@ func cmdCaptureOCR(options: [String: String], allowActivation: Bool = true) {
         }
     }
     guard app != nil else {
-        failJSON("\(targetKind.appLabel) is not running and could not be launched.", code: targetKind.notRunningErrorCode, extra: ["appId": targetKind.appId])
+        return errorPayload(
+            "\(targetKind.appLabel) is not running and could not be launched.",
+            code: targetKind.notRunningErrorCode,
+            extra: ["appId": targetKind.appId]
+        )
     }
     if windows.isEmpty {
         windows = listWindows(for: targetKind)
     }
 
     let targetWin = selectTargetWindow(in: windows, options: options)
-
     guard let mainWin = targetWin else {
-        failJSON(
+        return errorPayload(
             "No matching visible \(targetKind.appLabel) window found.",
             code: (reqWindowID != nil || reqWindowTitle != nil) ? "window_not_found" : "no_window",
-            extra: [
-                "appId": targetKind.appId,
-                "availableWindows": windows.map { $0.toDict() }
-            ]
-        )
-    }
-    guard let cgImage = captureWindowImage(mainWin) else {
-        failJSON("CGWindowListCreateImage returned nil.", code: "capture_failed")
-    }
-    // 遮挡检测：macOS 对被其他应用完全遮挡的窗口返回全透明图（alpha=0），OCR 必然为空。
-    // 明确报 window_occluded，让上层区分「窗口被遮挡」与「OCR 真失败」。
-    if isImageFullyTransparent(cgImage) {
-        failJSON(
-            "\(targetKind.appLabel) window is fully occluded by another app (macOS returns a transparent image). Bring \(targetKind.appLabel) to front or minimize the covering window.",
-            code: "window_occluded",
-            extra: ["appId": targetKind.appId, "windowID": mainWin.windowID]
+            extra: ["appId": targetKind.appId, "availableWindows": windows.map { $0.toDict() }]
         )
     }
 
-    var savedPath: String? = nil
-    if let outPath = options["out"] {
-        if saveCGImageAsPNG(cgImage, to: outPath) {
-            savedPath = outPath
-        }
-    }
-
-    let t0 = DispatchTime.now()
-    do {
-        let elements = try runVisionOCR(cgImage: cgImage)
-        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000.0
-        var resp: [String: Any] = [
-            "ok": true,
+    let image = captureWindowImage(mainWin, nominalResolution: (scaleMode == "1x"))
+    guard let cgImage = image, !isImageFullyTransparent(cgImage) else {
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, mainWin.windowID) as? [[String: Any]]
+        let sharing = (info?.first?[kCGWindowSharingState as String] as? NSNumber)?.uint32Value
+        let legacy = sharing == CGWindowSharingType.none.rawValue
+            ? "window_not_shared"
+            : (image == nil ? "capture_failed" : "window_occluded")
+        let reason = sharing == CGWindowSharingType.none.rawValue
+            ? "The selected \(targetKind.appLabel) window is not shared by macOS."
+            : "No usable capture for the selected \(targetKind.appLabel) window (occluded or not renderable)."
+        return errorPayload(reason, code: "window_not_renderable", extra: [
             "appId": targetKind.appId,
-            "appLabel": targetKind.appLabel,
-            "bundleID": mainWin.bundleID,
-            "pid": Int(mainWin.pid),
-            "isMainWindow": mainWin.isMainWindow,
             "windowID": mainWin.windowID,
-            "windowTitle": mainWin.title,
-            "windowBounds": ["x": mainWin.x, "y": mainWin.y, "width": mainWin.width, "height": mainWin.height],
-            "imageWidth": cgImage.width,
-            "imageHeight": cgImage.height,
-            "elapsedMs": (elapsedMs * 10.0).rounded() / 10.0,
-            "count": elements.count,
-            "elements": elements,
-        ]
-        if let saved = savedPath {
-            resp["savedPath"] = saved
-        }
-        writeJSON(resp)
-    } catch {
-        failJSON("Vision OCR failed: \(error.localizedDescription)", code: "vision_ocr_failed")
+            "windowNotRenderable": true,
+            "legacyErrorCode": legacy,
+        ])
     }
+
+    // 采样器先建好，只有内存采样可用时才抑制 PNG 落盘（不可用则退回旧 --out 路径）。
+    let sampler = inlineRequested ? InlineRGBSampler(image: cgImage) : nil
+    let inlineActive = sampler != nil
+    var savedPath: String? = nil
+    if !inlineActive, let outPath = options["out"] {
+        if saveCGImageAsPNG(cgImage, to: outPath) { savedPath = outPath }
+    }
+
+    // Compare a compact copy of the native-resolution frame before invoking Vision.
+    // Repeated polls of an unchanged frame reuse the prior .accurate result while a
+    // changed frame still runs the exact same OCR request and color classification.
+    let frameSignature = computeDHash64(cgImage) + ":" + computeImageSignature(cgImage)
+    let cacheKey = "\(mainWin.windowID)|\(regionRaw)|\(inlineActive)"
+    let t0 = DispatchTime.now()
+    var elements: [[String: Any]] = []
+    var cacheHit = false
+    if let cached = ocrCache,
+       cached.signature == frameSignature,
+       cached.key == cacheKey,
+       cached.imageWidth == cgImage.width,
+       cached.imageHeight == cgImage.height {
+        elements = cached.elements
+        cacheHit = true
+    } else {
+        var ocrImage: CGImage = cgImage
+        var offsetX = 0
+        if let crop = regionCrop(image: cgImage, region: region, winW: mainWin.width, winH: mainWin.height),
+           let cgCropped = cgImage.cropping(to: crop.rect) {
+            ocrImage = cgCropped
+            offsetX = crop.offsetX
+        }
+        do {
+            elements = try runVisionOCR(cgImage: ocrImage)
+        } catch {
+            return errorPayload("Vision OCR failed: \(error.localizedDescription)", code: "vision_ocr_failed")
+        }
+        // ROI 裁剪后把元素坐标还原为整图坐标，保持下游 Python 的 bbox/center 语义不变。
+        if offsetX != 0 {
+            for idx in elements.indices {
+                if var bbox = elements[idx]["bbox"] as? [String: Int],
+                   var center = elements[idx]["center"] as? [String: Int] {
+                    bbox["x"] = (bbox["x"] ?? 0) + offsetX
+                    center["x"] = (center["x"] ?? 0) + offsetX
+                    elements[idx]["bbox"] = bbox
+                    elements[idx]["center"] = center
+                }
+            }
+        }
+        if let sampler = sampler {
+            attachInlineColors(
+                to: &elements,
+                sampler: sampler,
+                splitX: weChatSplitX(mainWin.width),
+                winW: mainWin.width
+            )
+        }
+        ocrCache = OCRCacheEntry(
+            signature: frameSignature,
+            key: cacheKey,
+            imageWidth: cgImage.width,
+            imageHeight: cgImage.height,
+            elements: elements
+        )
+    }
+    let elapsedMs = cacheHit
+        ? 0.0
+        : Double(DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000.0
+
+    var resp: [String: Any] = [
+        "ok": true,
+        "appId": targetKind.appId,
+        "appLabel": targetKind.appLabel,
+        "bundleID": mainWin.bundleID,
+        "pid": Int(mainWin.pid),
+        "isMainWindow": mainWin.isMainWindow,
+        "windowID": mainWin.windowID,
+        "windowTitle": mainWin.title,
+        "windowBounds": ["x": mainWin.x, "y": mainWin.y, "width": mainWin.width, "height": mainWin.height],
+        "imageWidth": cgImage.width,
+        "imageHeight": cgImage.height,
+        "region": regionRaw,
+        "scale": scaleMode,
+        "splitX": weChatSplitX(mainWin.width),
+        "inlineColors": inlineActive,
+        "ocrCached": cacheHit,
+        "elapsedMs": (elapsedMs * 10.0).rounded() / 10.0,
+        "count": elements.count,
+        "elements": elements,
+    ]
+    if let saved = savedPath {
+        resp["savedPath"] = saved
+    }
+    return resp
+}
+
+func cmdCaptureOCR(options: [String: String], flags: Set<String> = [], allowActivation: Bool = true) {
+    var merged = options
+    if flags.contains("inline-colors") { merged["inline-colors"] = "1" }
+    writeJSON(buildCaptureOCRPayload(options: merged, allowActivation: allowActivation))
 }
 
 /// 屏幕区域合成截图 + Vision OCR：用于校验不属于主窗口的浮层（朋友圈「赞 / 评论」胶囊是独立窗口，
@@ -3051,6 +3542,192 @@ func cmdSendSticker(flags: Set<String>, options: [String: String]) {
         "slotPoint": ["x": slotX, "y": slotY],
         "finalCursorPosition": ["x": (finalPt.x * 10.0).rounded() / 10.0, "y": (finalPt.y * 10.0).rounded() / 10.0],
     ])
+}
+
+func cmdSynthesizeVoice(options: [String: String]) -> Never {
+    let body = FileHandle.standardInput.readDataToEndOfFile()
+    guard let path = options["out"],
+          let params = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+          let key = params["key"] as? String, !key.isEmpty,
+          let voice = params["voice"] as? String, !voice.isEmpty,
+          let text = params["text"] as? String, !text.isEmpty, text.count <= 200 else {
+        failJSON("缺少豆包凭据、音色或待合成文本。", code: "invalid_voice_request")
+    }
+    let endpoint = URL(string: "wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue")!
+    var request = URLRequest(url: endpoint)
+    request.setValue(key, forHTTPHeaderField: "X-Api-Key")
+    request.timeoutInterval = 12
+    let socket = URLSession.shared.webSocketTask(with: request)
+    socket.maximumMessageSize = 2_000_000
+    socket.resume()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 24) {
+        socket.cancel(with: .goingAway, reason: nil)
+        failJSON("等待豆包语音回包超时。", code: "doubao_voice_timeout")
+    }
+    Task {
+        func send(_ type: String, fields: [String: Any] = [:]) async throws {
+            var event = fields
+            event["type"] = type
+            let data = try JSONSerialization.data(withJSONObject: event)
+            try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+        }
+        func upstreamFailure(_ message: String, code: String) -> Never {
+            let response = socket.response as? HTTPURLResponse
+            var extra: [String: Any] = [:]
+            if let id = response?.value(forHTTPHeaderField: "X-Tt-Logid") {
+                extra["upstreamLogId"] = id
+            }
+            if let status = response?.statusCode {
+                extra["upstreamStatus"] = status
+            }
+            socket.cancel(with: .goingAway, reason: nil)
+            failJSON(message, code: code, extra: extra)
+        }
+        do {
+            let inputFormat: [String: Any] = ["type": "pcm", "rate": 16000]
+            let outputFormat: [String: Any] = ["type": "pcm_s16le", "rate": 24000]
+            let session: [String: Any] = [
+                "model": "1.2.6.1",
+                "instructions": params["style"] as? String ?? "自然、简洁，逐字朗读草稿。",
+                "audio": [
+                    "input": ["format": inputFormat],
+                    "output": ["format": outputFormat, "voice": voice,
+                               "speed": params["speed"] as? Int ?? 0] as [String: Any],
+                ],
+            ]
+            try await send("session.create", fields: [
+                "session": session,
+                "extension": ["extra": ["enable_proactive_speak": false]],
+            ])
+            var pcm = Data()
+            var started = false
+            while true {
+                let message = try await socket.receive()
+                let data: Data
+                switch message {
+                case .string(let frame): data = Data(frame.utf8)
+                case .data(let frame): data = frame
+                @unknown default: continue
+                }
+                guard let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let type = event["type"] as? String else { continue }
+                switch type {
+                case "session.created" where !started:
+                    started = true
+                    try await send("input_audio_mute.commit")
+                    // This event is supported by the provisioned Seeduplex endpoint.
+                    try await send("speech_text_buffer.commit", fields: ["text": text])
+                case "response.output_audio.delta" where started:
+                    guard let encoded = (event["delta"] ?? event["audio"]) as? String,
+                          let chunk = Data(base64Encoded: encoded), pcm.count + chunk.count <= 3_000_000 else {
+                        upstreamFailure("豆包返回的音频数据无效或过长。", code: "invalid_voice_audio")
+                    }
+                    pcm.append(chunk)
+                case "response.output_audio.done" where started:
+                    guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else {
+                        upstreamFailure("豆包没有返回可用的语音。", code: "invalid_voice_audio")
+                    }
+                    try pcm.write(to: URL(fileURLWithPath: path), options: .atomic)
+                    try? await send("session.close")
+                    socket.cancel(with: .normalClosure, reason: nil)
+                    writeJSON(["ok": true, "audioBytes": pcm.count])
+                case "error":
+                    upstreamFailure("豆包拒绝当前语音请求，请核对服务权限和音色。", code: "doubao_voice_rejected")
+                default: continue
+                }
+            }
+        } catch {
+            upstreamFailure("豆包语音连接失败，请核对网络和凭据。", code: "doubao_voice_connection_failed")
+        }
+    }
+    dispatchMain()
+}
+
+func cmdPasteAudio(flags: Set<String>, options: [String: String]) {
+    guard let path = options["audio"], let title = options["chat-title"], !title.isEmpty else {
+        failJSON("缺少音频附件或会话名。", code: "invalid_audio")
+    }
+    let file = URL(fileURLWithPath: path)
+    guard file.pathExtension == "m4a", let audio = try? AVAudioFile(forReading: file), audio.length > 0 else {
+        failJSON("音频附件无法读取。", code: "invalid_audio")
+    }
+    if flags.contains("dry-run") {
+        writeJSON(["ok": true, "sent": false, "durationSeconds": Double(audio.length) / audio.fileFormat.sampleRate])
+    }
+    guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+        failJSON("微信输入需要辅助功能权限。", code: "ax_permission_denied")
+    }
+    guardNoHumanActivityOrFail(flags: flags, options: options)
+    guard let app = findWeChatApp(), let window = findMainAXWindow(pid: app.processIdentifier) else {
+        failJSON("微信主窗口不可用。", code: "audio_target_changed")
+    }
+    let pid = app.processIdentifier
+    func isExpectedChat() -> Bool {
+        let chat = readChatTitleFromAX(pid: pid)
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
+            (chat.name == title || chat.memberCount.map { "\(chat.name ?? "")(\($0))" == title } == true)
+    }
+    guard isExpectedChat() else {
+        failJSON("无法从微信确认当前会话，请回到指定会话后再试。", code: "audio_target_changed")
+    }
+    guard let input = findInputElement(in: window),
+          let identifier = axString(input, kAXIdentifierAttribute), inputIdentifiers.contains(identifier),
+          let draft = axString(input, kAXValueAttribute) else {
+        failJSON("无法核对微信的消息输入框。", code: "audio_input_unavailable")
+    }
+    guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, axChildren(input).isEmpty else {
+        failJSON("微信输入框中已有草稿，请先处理。", code: "audio_draft_present")
+    }
+    let axApp = AXUIElementCreateApplication(pid)
+    _ = AXUIElementSetAttributeValue(input, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    func isInputFocused() -> Bool {
+        guard let focused = axAttr(axApp, kAXFocusedUIElementAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        return CFEqual(focused, input)
+    }
+    guard isExpectedChat(), isInputFocused(), axString(input, kAXValueAttribute) == draft else {
+        failJSON("会话或草稿已变化。", code: "audio_target_changed")
+    }
+
+    let clipboard = NSPasteboard.general
+    let previousItems = (clipboard.pasteboardItems ?? []).map { item in
+        Dictionary(uniqueKeysWithValues: item.types.compactMap { type in
+            item.data(forType: type).map { (type, $0) }
+        })
+    }
+    clipboard.clearContents()
+    guard clipboard.writeObjects([file as NSURL]) else {
+        failJSON("音频附件无法写入剪贴板。", code: "clipboard_write_failed")
+    }
+    let changedCount = clipboard.changeCount
+    postKey(keyCode: kKeyV, flags: .maskCommand)
+    usleep(430_000)
+    if clipboard.changeCount == changedCount {
+        clipboard.clearContents()
+        let restored = previousItems.filter { !$0.isEmpty }.map { previous in
+            let item = NSPasteboardItem()
+            for (type, data) in previous { item.setData(data, forType: type) }
+            return item
+        }
+        if !restored.isEmpty { clipboard.writeObjects(restored) }
+    }
+    let filename = file.lastPathComponent
+    let labels = [axString(input, kAXValueAttribute)] + axChildren(input).flatMap { child in
+        [axString(child, kAXValueAttribute), axString(child, kAXTitleAttribute), axString(child, kAXDescriptionAttribute)]
+    }
+    guard labels.contains(where: { $0?.trimmingCharacters(in: .whitespacesAndNewlines) == filename }),
+          isExpectedChat(), isInputFocused() else {
+        failJSON("无法核对附件是否进入微信草稿。请查看当前会话。", code: "audio_attachment_unverified")
+    }
+    if detectHumanHIDActivity(idleLimit: 0.65).active {
+        failJSON("检测到键鼠操作，请查看当前微信草稿。", code: "audio_attachment_unverified")
+    }
+    postKey(keyCode: kKeyReturn)
+    usleep(330_000)
+    guard isExpectedChat(), axString(input, kAXValueAttribute) == draft, axChildren(input).isEmpty else {
+        failJSON("已触发发送，但未能核对微信回执。请查看当前会话。", code: "audio_delivery_unconfirmed")
+    }
+    writeJSON(["ok": true, "sent": true])
 }
 
 func cmdPasteImage(flags: Set<String>, options: [String: String]) {
@@ -4616,8 +5293,8 @@ func scanVoipWindows(appFilter: String, activateOwner: Bool = false) -> [String:
         let acceptOCRInitial = findTMOCRPoint(elems, sx: sx, sy: sy, winX: Double(c.rect.minX), winY: Double(c.rect.minY), matching: ["接受", "接听", "同意"])
 
         if c.appId == "wecom" && c.layer > 0 && c.rect.width >= 240 && c.rect.width <= 420 && c.rect.height >= 110 && c.rect.height <= 240 {
-            let toastPath = "/Volumes/SanDisk/Builds/WeChatBot/wecom_voip_toast.png"
-            if !FileManager.default.fileExists(atPath: toastPath),
+            if let toastPath = ProcessInfo.processInfo.environment["WECHAT_BOT_DEBUG_TOAST_PATH"], !toastPath.isEmpty,
+               !FileManager.default.fileExists(atPath: toastPath),
                let pngData = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
                 try? pngData.write(to: URL(fileURLWithPath: toastPath))
             }
@@ -5478,9 +6155,10 @@ func findGenericAXWindow(pid: pid_t, targetWin: WindowCandidate?, reqTitle: Stri
 }
 
 func installSourceTag(for path: String) -> String {
-    if path.hasPrefix("/Volumes/SanDisk/Applications") { return "sandisk" }
+    let homeApps = (NSHomeDirectory() as NSString).appendingPathComponent("Applications")
+    if path.hasPrefix("/Volumes/") { return "external_volume" }
     if path.hasPrefix("/System/Applications") { return "system" }
-    if path.hasPrefix("/Users/mac/Applications") { return "user_applications" }
+    if path.hasPrefix(homeApps) { return "user_applications" }
     if path.hasPrefix("/Applications") { return "applications" }
     return "other"
 }
@@ -5559,11 +6237,17 @@ func cmdListMacApps(flags: Set<String>, options: [String: String]) {
             "/Applications",
             "/System/Applications",
             "/System/Applications/Utilities",
-            "/Users/mac/Applications",
-            "/Volumes/SanDisk/Applications",
         ]
         let homeApps = (NSHomeDirectory() as NSString).appendingPathComponent("Applications")
         if !scanDirs.contains(homeApps) { scanDirs.append(homeApps) }
+        if let extraEnv = ProcessInfo.processInfo.environment["WECHAT_BOT_EXTRA_APPS_DIRS"], !extraEnv.isEmpty {
+            for item in extraEnv.split(separator: ",") {
+                let dir = String(item).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !dir.isEmpty && !scanDirs.contains(dir) {
+                    scanDirs.append(dir)
+                }
+            }
+        }
 
         let fm = FileManager.default
         for dir in scanDirs {
@@ -6550,10 +7234,91 @@ func cmdAppUseFocusSnapshot() {
     writeJSON(resp)
 }
 
+// MARK: - Daemon JSONL (read-only commands, no exit on read failures)
+
+func buildHIDIdlePayload() -> [String: Any] {
+    return ["ok": true, "hidIdle": queryHIDIdleState()]
+}
+
+/// 常驻只读守护：stdin 单行 JSON -> stdout 单行 JSON。
+/// 生命周期铁律：每帧 autoreleasepool、立即 fflush、stdin EOF / 父进程变化即 exit(0)、
+/// 读命令失败只返回 ok=false 的 payload，绝不 exit(1)，也不产生孤儿进程。
+func daemonMain() -> Never {
+    let parentPID = getppid()
+    daemonLog("started pid=\(getpid()) ppid=\(parentPID)")
+    while true {
+        if getppid() != parentPID {
+            daemonLog("parent pid changed (\(parentPID) -> \(getppid())), exiting")
+            exit(0)
+        }
+        guard let line = readLine(strippingNewline: true) else {
+            daemonLog("stdin EOF, exiting")
+            exit(0)
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { continue }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] else {
+            emitJSONLine(errorPayload("Malformed JSON request.", code: "invalid_request"))
+            continue
+        }
+
+        let command = ((obj["command"] as? String) ?? (obj["cmd"] as? String) ?? "").lowercased()
+        func coerce(_ value: Any?) -> String? {
+            if let s = value as? String { return s }
+            if let b = value as? Bool { return b ? "1" : "0" }
+            if let n = value as? NSNumber { return n.stringValue }
+            return nil
+        }
+        var options: [String: String] = [:]
+        if let raw = obj["options"] as? [String: Any] {
+            for (k, v) in raw {
+                if let s = coerce(v) { options[k] = s }
+            }
+        }
+        // 同时接受顶层扁平参数，便于 Step 3 客户端少包一层。
+        for (k, v) in obj where k != "command" && k != "cmd" && k != "options" && k != "flags" {
+            if let s = coerce(v) { options[k] = s }
+        }
+        var flags = Set<String>()
+        if let rawFlags = obj["flags"] as? [String] { flags = Set(rawFlags) }
+        for key in ["no-activate", "with-dhash", "inline-colors", "with-chat-title"] {
+            if let b = obj[key] as? Bool, b { flags.insert(key) }
+        }
+        for key in ["no-activate", "inline-colors", "with-chat-title"] where flags.contains(key) {
+            if options[key] == nil { options[key] = "1" }
+        }
+
+        let result: [String: Any] = autoreleasepool { () -> [String: Any] in
+            switch command {
+            case "status":
+                return buildStatusPayload(flags: flags, options: options)
+            case "dhash-windows":
+                return buildDHashWindowsPayload(options: options)
+            case "hid-idle":
+                return buildHIDIdlePayload()
+            case "list-app-windows":
+                return buildListAppWindowsPayload(flags: flags, options: options)
+            case "capture-ocr":
+                // daemon 中只做纯读：强制不激活窗口（等效 --no-activate）。
+                return buildCaptureOCRPayload(options: options, allowActivation: false)
+            default:
+                return errorPayload(
+                    "Unsupported daemon command '\(command)'. Expected status|dhash-windows|hid-idle|list-app-windows|capture-ocr.",
+                    code: "unsupported_daemon_command"
+                )
+            }
+        }
+        emitJSONLine(result)
+    }
+}
+
 // MARK: - Main Dispatch
 
 let parsed = parseArgs()
 switch parsed.command {
+case "daemon":
+    daemonMain()
 case "status":
     cmdStatus(flags: parsed.flags, options: parsed.options)
 case "list-mac-apps":
@@ -6586,7 +7351,7 @@ case "ax-tree":
 case "ocr":
     cmdOCR(options: parsed.options)
 case "capture-ocr":
-    cmdCaptureOCR(options: parsed.options, allowActivation: !parsed.flags.contains("no-activate"))
+    cmdCaptureOCR(options: parsed.options, flags: parsed.flags, allowActivation: !parsed.flags.contains("no-activate"))
 case "capture-region":
     cmdCaptureRegion(options: parsed.options)
 case "set-window-frame":
@@ -6615,6 +7380,10 @@ case "send-sticker":
     cmdSendSticker(flags: parsed.flags, options: parsed.options)
 case "paste-image":
     cmdPasteImage(flags: parsed.flags, options: parsed.options)
+case "paste-audio":
+    cmdPasteAudio(flags: parsed.flags, options: parsed.options)
+case "synthesize-voice":
+    cmdSynthesizeVoice(options: parsed.options)
 case "annotate-image":
     cmdAnnotateImage(options: parsed.options)
 case "join-tencent-meeting":
@@ -6630,6 +7399,6 @@ case "voice-call":
 default:
     writeJSON([
         "ok": true,
-        "usage": "wechat-vision-ax <status|list-mac-apps|app-use-activate|app-use-inspect|app-use-paste|app-use-ax-action|app-use-ax-set-value|app-use-focus-snapshot|press-key|list-app-windows|dhash-windows|hid-idle|ax-tree|ocr|capture-ocr|capture-region|set-window-frame|extract-pdf-text|extract-video-frames|render-test-image|click|right-click|scroll|activate|request-permissions|focus-input|paste-and-verify|send-sticker|paste-image|annotate-image|join-tencent-meeting|setup-tencent-meeting|audio-devices|set-input-device|voice-call> [options]",
+        "usage": "wechat-vision-ax <daemon|status|list-mac-apps|app-use-activate|app-use-inspect|app-use-paste|app-use-ax-action|app-use-ax-set-value|app-use-focus-snapshot|press-key|list-app-windows|dhash-windows|hid-idle|ax-tree|ocr|capture-ocr|capture-region|set-window-frame|extract-pdf-text|extract-video-frames|render-test-image|click|right-click|scroll|activate|request-permissions|focus-input|paste-and-verify|send-sticker|paste-image|annotate-image|join-tencent-meeting|setup-tencent-meeting|audio-devices|set-input-device|voice-call> [options]",
     ])
 }

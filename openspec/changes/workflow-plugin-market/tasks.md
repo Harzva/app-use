@@ -1,0 +1,23 @@
+# Implementation & Verification Tasks
+
+- [x] **0. OpenSpec Specification**
+  - [x] Author `openspec/changes/workflow-plugin-market/proposal.md`, `design.md`, and `tasks.md`
+- [x] **1. Core Market Engine (`wechat_control/workflow_market.py`)**
+  - [x] Implement `WorkflowPluginMarket` with `plugins/`, `plugin_exports/`, `plugin_market_state.json` (`atomic_write_json`)
+  - [x] Implement built-in `official-default` source + `add_source`, `remove_source`, `list_sources`, `list_catalog` (with unreachable source `warnings`)
+  - [x] Implement `validate_plugin_zip` (zip-slip, symlink, manifest schema, workflow JSONs, runner paths, secret/PII hygiene warnings)
+  - [x] Implement `install_plugin` (catalog, HTTP/file URL, local zip/dir, base64 upload; SHA-256 check; fail-closed `PERMISSION_APPROVAL_REQUIRED`; atomic replace)
+  - [x] Implement `toggle_plugin`, `uninstall_plugin`, `list_enabled_workflows`, `resolve_runner`
+  - [x] Implement `package_workflows_as_plugin` (metadata stripping, deterministic zip, `catalogEntry`, `submissionMarkdown`, optional `publish_to_registry_path`)
+- [x] **2. AppUseStudio & Engine Integration**
+  - [x] Attach `workflow_market` to `AppUseStudio`, merge enabled plugin workflows in `list_workflows()`, support `_get_workflow()` & readonly `delete_workflow()` guard
+  - [x] Implement `action == "plugin_runner"` in `AppUseStudio.run_workflow()` (`shadow` / `prepublish` / `live`, `{{param}}` interpolation, idempotency ledger)
+  - [x] Wire `WorkflowPluginMarket` and `market_*` methods in `wechat_control/engine.py`
+- [x] **3. MCP, HTTP, CLI & Web Console**
+  - [x] Add MCP `market_*` tools and HTTP `/api/market/*` routes in `wechat_control/mcp_server.py`
+  - [x] Add `market` subcommand in `wechat_control/cli.py`
+  - [ ] Add Plugin Market drawer, permission modal, source/zip importer, and workflow packager in `wechat_control/web_console.py`
+- [ ] **4. Official Seed Pack & Verification**
+  - [ ] Build `market_packs/wechat-content-publisher` + `scripts/build_market_packs.py` + `market_packs/index.json`
+  - [ ] Register Antigravity `wechat-bot` MCP plugin
+  - [ ] Add & pass `tests/test_workflow_market.py` + regression suite

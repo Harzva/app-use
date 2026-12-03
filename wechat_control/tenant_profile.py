@@ -19,6 +19,111 @@ DEFAULT_INDUSTRY_PACK = "general_sales"
 DEFAULT_ADMIN_CONTACTS: Tuple[str, ...] = ("文件传输助手",)
 _DEFAULT_BUNDLE_ROOT = Path(__file__).resolve().parent.parent
 
+BUSINESS_SURVEY_REQUIRED_FIELDS: Tuple[Tuple[str, str], ...] = (
+    ("businessName", "企业 / 品牌名称"),
+    ("ownerName", "顾问 / 主账号称呼"),
+    ("industryCategory", "所属行业"),
+    ("productSummary", "一句话主营业务"),
+    ("replyTone", "希望 AI 怎么说话（沟通风格）"),
+)
+
+BUSINESS_SURVEY_OPTIONAL_FIELDS: Tuple[str, ...] = (
+    "ownerAliases",
+    "targetCustomers",
+    "coreAdvantages",
+    "pricePolicy",
+    "priceRange",
+    "commonFaqs",
+    "forbiddenRules",
+    "greetingTemplate",
+    "leadChannels",
+)
+
+BUSINESS_SURVEY_SCHEMA: Dict[str, Any] = {
+    "requiredFields": [
+        {"key": key, "label": label} for key, label in BUSINESS_SURVEY_REQUIRED_FIELDS
+    ],
+    "industryOptions": [
+        "定制家居/装修",
+        "教育培训/课程",
+        "企业服务/SaaS",
+        "医美健康/个护",
+        "美业/生活服务",
+        "房产/置业顾问",
+        "电商零售/品牌直营",
+        "B2B 机械/供应链",
+    ],
+    "targetCustomerOptions": [
+        "新房业主/家庭决策人",
+        "企业老板/高管/合伙人",
+        "门店商家/代理商",
+        "个人零售买家",
+        "老客户复购/转介绍",
+    ],
+    "coreAdvantageOptions": [
+        "免费上门/一对一方案评估",
+        "环保/正品资质保障",
+        "价格透明无隐形增项",
+        "当天响应与专属顾问对接",
+        "支持试听/小样/试用体验",
+        "老客户口碑与真实案例",
+    ],
+    "pricePolicyOptions": [
+        {
+            "value": "先了解需求再报价",
+            "label": "先了解需求再报价（推荐）",
+            "desc": "先问清楚场景、规模与需求，再给对应方案报价，不直接甩低价。",
+        },
+        {
+            "value": "支持区间参考报价",
+            "label": "先给参考区间 + 约定细聊",
+            "desc": "给出透明起步区间与配置说明，再引导预约详细核算。",
+        },
+        {
+            "value": "统一预约人工顾问报价",
+            "label": "统一引导加微信 / 转人工核算",
+            "desc": "非标或复杂定制业务，先整理需求，报价统一交给人工确认。",
+        },
+    ],
+    "replyToneOptions": [
+        {
+            "value": "亲切口语（像微信朋友聊，分短句少用书面腔）",
+            "label": "亲切自然口语（推荐）",
+            "sample": "「张总你好呀～看到你刚问新房衣柜，大概做多少平米呀？我先帮你粗算个参考」",
+        },
+        {
+            "value": "专业顾问（严谨条理，重资质数据与方案说明）",
+            "label": "专业严谨顾问",
+            "sample": "「您好，我们主推 ENF 级实木多层板，支持先出 3D 图和清单，方便先看下户型吗？」",
+        },
+        {
+            "value": "简洁干练（直奔重点，少寒暄高效率推进）",
+            "label": "简洁高效率",
+            "sample": "「收到～主要看什么场景？发下需求或预算，直接帮你配最省心的方案。」",
+        },
+        {
+            "value": "热情服务（多用礼貌回应与陪伴感，适合消费品/美业）",
+            "label": "热情贴心客服",
+            "sample": "「欢迎欢迎呀！你眼光真好～现在正好有体验名额，我先把适合你的款式发你挑挑～」",
+        },
+    ],
+    "forbiddenRuleOptions": [
+        "禁止未确认直接承诺最低价、额外打折或赠品",
+        "禁止出现一二三点长篇书面清单或明显AI机器人腔",
+        "禁止私自承诺合同条款、退款保底或超范围交付时间",
+        "禁止夸大效果或贬低同行竞品",
+    ],
+    "leadChannelOptions": [
+        {"value": "微信直聊", "label": "微信私域直聊", "remark": ""},
+        {"value": "抖音引流", "label": "抖音私信引流", "remark": "抖音引流-"},
+        {"value": "飞书", "label": "飞书客户对接", "remark": "飞书引流-"},
+        {"value": "钉钉", "label": "钉钉客户群/私聊", "remark": "钉钉引流-"},
+        {"value": "企业微信", "label": "企业微信协同", "remark": "企微引流-"},
+        {"value": "小红书", "label": "小红书私信获客", "remark": "小红书引流-"},
+        {"value": "线下转介绍", "label": "门店/老客转介绍", "remark": "转介绍-"},
+    ],
+}
+
 _FIELD_ALIASES: Dict[str, str] = {
     "mode": "mode",
     "owner_name": "ownerName",
@@ -37,6 +142,8 @@ _FIELD_ALIASES: Dict[str, str] = {
     "adminContacts": "adminContacts",
     "test_contacts": "testContacts",
     "testContacts": "testContacts",
+    "business_survey": "businessSurvey",
+    "businessSurvey": "businessSurvey",
 }
 
 
@@ -75,6 +182,112 @@ def _dedupe_str_list(values: Any) -> List[str]:
     return result
 
 
+def _normalize_str_list_raw(values: Any) -> List[str]:
+    if values is None:
+        return []
+    if isinstance(values, str):
+        items: Iterable[Any] = [part for part in re.split(r"[,，;\n]+", values) if part.strip()]
+    elif isinstance(values, Iterable):
+        items = values
+    else:
+        return []
+    result: List[str] = []
+    seen: set[str] = set()
+    for item in items:
+        clean = str(item or "").strip()
+        if not clean:
+            continue
+        key = clean.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(clean)
+    return result
+
+
+def _normalize_business_survey(
+    raw: Optional[Dict[str, Any]],
+    top_profile: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    top = top_profile if isinstance(top_profile, dict) else {}
+
+    def _pick_str(camel: str, snake: str, fallback: str = "") -> str:
+        if camel in src and src[camel] is not None:
+            return str(src[camel]).strip()
+        if snake in src and src[snake] is not None:
+            return str(src[snake]).strip()
+        return str(fallback or "").strip()
+
+    def _pick_list(camel: str, snake: str, fallback: Any = (), contact_clean: bool = False) -> List[str]:
+        val: Any = None
+        if camel in src and src[camel] is not None:
+            val = src[camel]
+        elif snake in src and src[snake] is not None:
+            val = src[snake]
+        else:
+            val = fallback
+        return _dedupe_str_list(val) if contact_clean else _normalize_str_list_raw(val)
+
+    return {
+        "businessName": _pick_str("businessName", "business_name", str(top.get("businessName") or "")),
+        "ownerName": _pick_str("ownerName", "owner_name", str(top.get("ownerName") or "")),
+        "industryCategory": _pick_str("industryCategory", "industry_category", ""),
+        "productSummary": _pick_str("productSummary", "product_summary", str(top.get("productSummary") or "")),
+        "replyTone": _pick_str("replyTone", "reply_tone", ""),
+        "ownerAliases": _pick_list("ownerAliases", "owner_aliases", top.get("ownerAliases") or [], contact_clean=True),
+        "targetCustomers": _pick_list("targetCustomers", "target_customers", []),
+        "coreAdvantages": _pick_list("coreAdvantages", "core_advantages", []),
+        "pricePolicy": _pick_str("pricePolicy", "price_policy", ""),
+        "priceRange": _pick_str("priceRange", "price_range", ""),
+        "commonFaqs": _pick_str("commonFaqs", "common_faqs", ""),
+        "forbiddenRules": _pick_list("forbiddenRules", "forbidden_rules", []),
+        "greetingTemplate": _pick_str("greetingTemplate", "greeting_template", ""),
+        "leadChannels": _pick_list("leadChannels", "lead_channels", []),
+        "defaultRemarkPrefix": _pick_str("defaultRemarkPrefix", "default_remark_prefix", ""),
+        "testContacts": _pick_list("testContacts", "test_contacts", top.get("testContacts") or [], contact_clean=True),
+        "surveyCompletedAt": _pick_str("surveyCompletedAt", "survey_completed_at", ""),
+        "surveyVersion": int(src.get("surveyVersion") or src.get("survey_version") or 1),
+    }
+
+
+def compute_business_survey_completion(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    prof = profile if isinstance(profile, dict) else {}
+    survey = _normalize_business_survey(
+        prof.get("businessSurvey") if isinstance(prof.get("businessSurvey"), dict) else {},
+        prof,
+    )
+    missing_required: List[Dict[str, str]] = []
+    filled_req = 0
+    for key, label in BUSINESS_SURVEY_REQUIRED_FIELDS:
+        if str(survey.get(key) or "").strip():
+            filled_req += 1
+        else:
+            missing_required.append({"key": key, "label": label})
+
+    filled_opt = 0
+    for opt_key in BUSINESS_SURVEY_OPTIONAL_FIELDS:
+        val = survey.get(opt_key)
+        if isinstance(val, list):
+            if len(val) > 0:
+                filled_opt += 1
+        elif str(val or "").strip():
+            filled_opt += 1
+
+    total_req = len(BUSINESS_SURVEY_REQUIRED_FIELDS)
+    total_opt = len(BUSINESS_SURVEY_OPTIONAL_FIELDS)
+    percent = round(((filled_req * 2 + filled_opt) / float(total_req * 2 + total_opt)) * 100)
+    return {
+        "completed": filled_req == total_req,
+        "filledRequired": filled_req,
+        "totalRequired": total_req,
+        "filledOptional": filled_opt,
+        "totalOptional": total_opt,
+        "percent": int(percent),
+        "missingRequired": missing_required,
+    }
+
+
 class TenantProfileStore:
     """Thread-safe atomic JSON store for tenant identity, mode, and contact scopes."""
 
@@ -95,7 +308,7 @@ class TenantProfileStore:
         return "customer" if self._has_customer_marker() else "legacy"
 
     def _default_profile(self) -> Dict[str, Any]:
-        return {
+        base = {
             "schema": TENANT_PROFILE_SCHEMA,
             "mode": self._default_mode(),
             "ownerName": "",
@@ -108,6 +321,8 @@ class TenantProfileStore:
             "testContacts": [],
             "updatedAt": "",
         }
+        base["businessSurvey"] = _normalize_business_survey({}, base)
+        return base
 
     def _normalize_profile(self, raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         profile = self._default_profile()
@@ -135,6 +350,8 @@ class TenantProfileStore:
 
         profile["testContacts"] = _dedupe_str_list(raw.get("testContacts"))
         profile["updatedAt"] = str(raw.get("updatedAt") or "").strip()
+        raw_survey = raw.get("businessSurvey") if isinstance(raw.get("businessSurvey"), dict) else {}
+        profile["businessSurvey"] = _normalize_business_survey(raw_survey, profile)
         return profile
 
     def _load_unlocked(self) -> Dict[str, Any]:
@@ -192,6 +409,9 @@ class TenantProfileStore:
                 elif canonical == "industryPack":
                     clean_pack = str(value or "").strip()
                     current["industryPack"] = clean_pack or DEFAULT_INDUSTRY_PACK
+                elif canonical == "businessSurvey":
+                    if isinstance(value, dict):
+                        current["businessSurvey"] = _normalize_business_survey(value, current)
                 else:
                     current[canonical] = str(value or "").strip()
             return self._save_unlocked(current)

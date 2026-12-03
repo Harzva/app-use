@@ -1,12 +1,75 @@
+# --- Python bytecode / caches ---
 __pycache__/
 *.py[cod]
-dist/
-bin/wechat-studio-app
-bin/wechat-vision-ax
-config/
-config.bak-*/
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+site/
+
+# --- Local secrets and credentials ---
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+secrets/
+credentials/
+.local_credentials/
+*_secret.json
+*_secrets.json
+
+# --- Runtime state / sessions / decrypted mirrors ---
 logs/
 exports/
 config/*.json
+config/*.jsonl
 config/*.sqlite*
+config/plugins/
+config/workbench/
+config.bak-*/
+.agy-staff/
+decrypted/
+decrypted_db/
+wechat-decrypted/
+*-decrypted/
+.wal-cache/
+runtime/
+runtime_state/
+sessions/
+.session/
+state/
+
+# --- Local receipts / ad-hoc reports (never commit personal data) ---
+receipts/
+local_receipts/
+*.local.md
+*.local.json
+*-receipt.local.md
+
+# --- IDE / editor / OS artifacts ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
 .DS_Store
+Thumbs.db
+
+# --- Node / build artifacts ---
+node_modules/
+*.egg-info/
+build/
+dist/
+bin/wechat-studio-app
+bin/wechat-vision-ax

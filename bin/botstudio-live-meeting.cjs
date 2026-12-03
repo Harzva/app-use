@@ -9,13 +9,15 @@
 
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { spawn } = require('node:child_process');
 
-const ASAR = process.env.BOT_STUDIO_ASAR_PATH || '/Users/mac/Applications/Bot Studio.app/Contents/Resources/app.asar';
-const OPENBOT_DIR = process.env.BOT_STUDIO_USER_DATA_DIR || '/Users/mac/Library/Application Support/openbot';
-const DEFAULT_DATA_DIR = process.env.WECHAT_BOT_DATA_DIR || '/Users/mac/Library/Application Support/WeChatBot';
+const HOME_DIR = os.homedir();
+const ASAR = process.env.BOT_STUDIO_ASAR_PATH || path.join(HOME_DIR, 'Applications', 'Bot Studio.app', 'Contents', 'Resources', 'app.asar');
+const OPENBOT_DIR = process.env.BOT_STUDIO_USER_DATA_DIR || path.join(HOME_DIR, 'Library', 'Application Support', 'openbot');
+const DEFAULT_DATA_DIR = process.env.WECHAT_BOT_DATA_DIR || path.join(HOME_DIR, 'Library', 'Application Support', 'WeChatBot');
 
 function parseCliArgs(argv) {
   const out = { flags: new Set(), options: {} };

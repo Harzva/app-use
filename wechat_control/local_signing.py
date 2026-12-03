@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import plistlib
+import pwd
 import re
 import ssl
 import subprocess
@@ -26,9 +27,14 @@ class SigningError(RuntimeError):
 
 
 def _real_home() -> Path:
-    mac_home = Path("/Users/mac")
-    if (mac_home / "Library" / "Keychains" / "login.keychain-db").exists():
-        return mac_home
+    try:
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        if pw_dir:
+            pw_home = Path(pw_dir)
+            if (pw_home / "Library" / "Keychains" / "login.keychain-db").exists():
+                return pw_home
+    except Exception:
+        pass
     return Path.home()
 
 
@@ -147,8 +153,13 @@ def _sign_single(target: Path, bundle_id: str, config: Dict[str, Any], *, is_bun
         raise SigningError(f"Bundle identifier '{bundle_id}' is not authorized in {config['configPath']}")
 
     req = build_designated_requirement(bundle_id, config["certificateSha1"])
-    req_tmp_dir = Path("/Volumes/SanDisk/Builds")
-    tmp_dir_arg = str(req_tmp_dir) if req_tmp_dir.is_dir() and os.access(req_tmp_dir, os.W_OK) else None
+    req_tmp_env = os.environ.get("WECHAT_BOT_TMPDIR", "").strip()
+    req_tmp_dir = Path(req_tmp_env).expanduser() if req_tmp_env else None
+    tmp_dir_arg = (
+        str(req_tmp_dir)
+        if req_tmp_dir is not None and req_tmp_dir.is_dir() and os.access(req_tmp_dir, os.W_OK)
+        else None
+    )
 
     fd, tmp_name = tempfile.mkstemp(prefix="wechat-req-", suffix=".txt", dir=tmp_dir_arg)
     req_path = Path(tmp_name)

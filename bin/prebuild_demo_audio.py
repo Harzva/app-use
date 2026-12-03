@@ -11,11 +11,14 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-DEFAULT_DATA_DIR = Path(os.environ.get("WECHAT_BOT_DATA_DIR") or "/Users/mac/Library/Application Support/WeChatBot")
+DEFAULT_DATA_DIR = Path(
+    os.environ.get("WECHAT_BOT_DATA_DIR")
+    or (Path.home() / "Library" / "Application Support" / "WeChatBot")
+)
 PLAYBOOK_TEMPLATE = Path(__file__).resolve().parent.parent / "config_templates" / "botstudio_demo_playbook.json"
 TARGET_PLAYBOOK = DEFAULT_DATA_DIR / "config" / "botstudio_demo_playbook.json"
 CACHE_DIR = DEFAULT_DATA_DIR / "logs" / "demo_audio_cache"
-GEMINI_API = "/Users/mac/.local/bin/gemini-api"
+GEMINI_API = shutil.which("gemini-api") or str(Path.home() / ".local" / "bin" / "gemini-api")
 
 
 def _synth_one(item_id: str, text: str, voice: str, model: str) -> dict:
@@ -32,7 +35,7 @@ def _synth_one(item_id: str, text: str, voice: str, model: str) -> dict:
             pass
 
     env = dict(os.environ)
-    env["HOME"] = "/Users/mac"
+    env.setdefault("HOME", str(Path.home()))
     env.setdefault("https_proxy", "http://127.0.0.1:7890")
     env.setdefault("http_proxy", "http://127.0.0.1:7890")
 

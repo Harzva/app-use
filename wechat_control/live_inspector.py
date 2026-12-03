@@ -85,14 +85,27 @@ def _matches_target(target: str, candidate: str) -> bool:
     c_compact = re.sub(r"\s+", "", c_clean)
     if t_norm == c_clean or (t_compact and t_compact == c_compact):
         return True
+
+    # Exact roster multiset: a group title may reorder members, but every member
+    # must be present exactly once. A roster target never matches a single friend.
+    t_members = [m for m in re.split(r"[、,，]", t_norm) if m.strip()]
+    c_members = [m for m in re.split(r"[、,，]", c_clean) if m.strip()]
+    if len(t_members) >= 2 and len(c_members) >= 2 and sorted(t_members) == sorted(c_members):
+        return True
+
+    # Ellipsis preview: only a UNIQUE prefix of at least 4 characters is accepted.
+    # Short (<=3 char) prefixes and permissive substring containment were removed
+    # because they caused cross-group sends; any ambiguity fails closed.
+    prefixes: list[str] = []
     for marker in ("...", "⋯", "…", ".."):
         if marker in c_clean:
-            prefix = c_clean.split(marker, 1)[0].strip()
-            if len(prefix) >= 2 and (t_norm.startswith(prefix) or t_compact.startswith(re.sub(r"\s+", "", prefix))):
-                return True
-    if len(t_compact) >= 4 and len(c_compact) >= 4 and (t_compact in c_compact or c_compact in t_compact):
-        return True
-    return False
+            prefix = re.sub(r"\s+", "", c_clean.split(marker, 1)[0].strip())
+            if len(prefix) >= 4:
+                prefixes.append(prefix)
+    if not prefixes:
+        return False
+    hits = [p for p in dict.fromkeys(prefixes) if t_compact.startswith(p) and t_compact.count(p) == 1]
+    return len(hits) == 1
 
 
 def _is_timestamp_line(text: str) -> bool:
@@ -159,6 +172,17 @@ def _load_bmp_pixel_sampler(image_path: Optional[Path]) -> Optional[Callable[[fl
         return None
 
 
+def _has_inline_colors(elements: Optional[List[Dict[str, Any]]]) -> bool:
+    """Swift 已在内存里采样好 bubbleGreen/badgeRedLeft 时为 True。
+
+    此时热路径必须跳过 _load_bmp_pixel_sampler：既不再写盘 PNG，也不再启动 /usr/bin/sips。
+    """
+    return any(
+        isinstance(el, dict) and ("bubbleGreen" in el or "badgeRedLeft" in el)
+        for el in (elements or [])
+    )
+
+
 class WeChatLiveInspector:
     """Walks the visible WeChat desktop UI (Chats + Contacts) using native Vision OCR."""
 
@@ -167,30 +191,59 @@ class WeChatLiveInspector:
         run_native: Callable[[List[str], float], Dict[str, Any]],
         snapshots_dir: Path,
         reports_dir: Path,
+        *,
+        prefer_inline_colors: bool = False,
     ) -> None:
         self._run_native = run_native
         self.snapshots_dir = Path(snapshots_dir)
         self.reports_dir = Path(reports_dir)
+        # Step 3 读平面可置 True：capture-ocr 走 Swift 内存 RGB，零 PNG / 零 sips。
+        # Step 2 默认 False，保持 realtime_monitor 主路径行为不变。
+        self._prefer_inline_colors = bool(prefer_inline_colors)
 
     def _sleep(self, seconds: float) -> None:
         time.sleep(seconds)
 
     def _capture_wechat_ocr(self, out_path: Path, *, timeout: float = 30.0,
-                            window_title: str = "微信") -> Dict[str, Any]:
+                            window_title: str = "微信",
+                            prefer_inline_colors: Optional[bool] = None) -> Dict[str, Any]:
         """只截微信窗口做 OCR（--window-title 定位），避免截到覆盖在上面的无关窗口。
 
+        prefer_inline_colors=True 时请求 Swift 内存 RGB（不写盘 PNG、不调 sips）；
+        旧版二进制若未返回内联颜色字段，透明降级回 --out + sips 路径。
         窗口不存在时退回不带 title 的调用（保留自动拉起能力）。
         """
-        res = self._run_native(
-            ["capture-ocr", "--window-title", window_title, "--out", str(out_path)], timeout)
+        use_inline = self._prefer_inline_colors if prefer_inline_colors is None else bool(prefer_inline_colors)
+        if use_inline:
+            args = ["capture-ocr", "--window-title", window_title, "--inline-colors"]
+        else:
+            args = ["capture-ocr", "--window-title", window_title, "--out", str(out_path)]
+        res = self._run_native(args, timeout)
+        if use_inline and not _has_inline_colors(res.get("elements") or []):
+            # 老二进制/采样器不可用：保留原有的 PNG + sips 路径，避免能力倒退。
+            res = self._run_native(
+                ["capture-ocr", "--window-title", window_title, "--out", str(out_path)], timeout)
         if res.get("ok"):
             return res
         if res.get("error_code") in ("window_not_found", "no_window"):
-            fallback = self._run_native(["capture-ocr", "--out", str(out_path)], timeout)
+            tail = ["--inline-colors"] if use_inline else ["--out", str(out_path)]
+            fallback = self._run_native(["capture-ocr", *tail], timeout)
             fallback["fallbackUsed"] = True
             fallback["fallbackReason"] = res.get("error_code")
             return fallback
         return res
+
+    def capture_inline_ocr(self, *, window_title: str = "微信",
+                           region: str = "chat_pane", timeout: float = 30.0) -> Dict[str, Any]:
+        """Step 3 读平面预留接口：原生 .accurate + 内存 RGB + ROI，零 PNG / 零 sips。
+
+        Step 2 不把 realtime_monitor 主路径切到此处；仅提供清晰入口供后续接入。
+        """
+        return self._run_native(
+            ["capture-ocr", "--no-activate", "--window-title", window_title,
+             "--region", region, "--inline-colors"],
+            timeout,
+        )
 
     def _activate_and_get_status(self) -> Dict[str, Any]:
         status = self._run_native(["status"], 10.0)
@@ -275,7 +328,8 @@ class WeChatLiveInspector:
         image_path: Optional[Path] = None,
     ) -> List[Dict[str, Any]]:
         """Group OCR fragments in the middle session column (64 <= x <= split_x) into chat rows."""
-        sampler = _load_bmp_pixel_sampler(image_path) if image_path else None
+        inline_active = _has_inline_colors(elements)
+        sampler = None if inline_active else (_load_bmp_pixel_sampler(image_path) if image_path else None)
         mid_els: List[Dict[str, Any]] = []
         badge_els: List[Dict[str, Any]] = []
         for el in elements:
@@ -347,7 +401,11 @@ class WeChatLiveInspector:
                 key=lambda b: (b["center"]["x"] > 95.0, abs(b["center"]["y"] - avg_y))
             )
             unread_badge = matching_badges[0]["text"].strip() if matching_badges else ""
-            if not unread_badge and sampler is not None:
+            if not unread_badge and inline_active:
+                # Swift 已按同一 avatar_x/avatar_y 九点采样并判定红点：不再走 sips/BMP。
+                if any(bool(g.get("badgeRedLeft")) for g in group_sorted):
+                    unread_badge = "dot"
+            elif not unread_badge and sampler is not None:
                 red_hits = 0
                 for dx in (30, 34, 38):
                     for dy in (2, 5, 8):
@@ -458,13 +516,18 @@ class WeChatLiveInspector:
             txt = el["text"].strip()
             if not txt:
                 continue
-            messages.append({
+            msg = {
                 "text": txt,
                 "y": el["center"]["y"],
                 "x": el["center"]["x"],
                 "bbox": el.get("bbox", {}),
                 "confidence": round(float(el.get("confidence", 0.0)), 3),
-            })
+            }
+            # 内联颜色字段由 Swift 内存采样产生；必须透传，否则下游会误走 sips。
+            for key in ("bubbleGreen", "badgeRedLeft", "bubbleGreenHits", "badgeRedHits"):
+                if key in el:
+                    msg[key] = el[key]
+            messages.append(msg)
         return {
             "headerTitle": header_text,
             "messageCountVisible": len(messages),
@@ -477,11 +540,16 @@ class WeChatLiveInspector:
         split_x: float,
         win_w: float,
         sampler: Optional[Callable[[float, float], Optional[Tuple[int, int, int]]]] = None,
+        inline_green: Optional[bool] = None,
     ) -> str:
         """Classify a chat line as 'system' (timestamp divider), 'self' (green bubble), or 'peer'."""
         txt = msg.get("text", "")
         if _is_timestamp_line(txt):
             return "system"
+
+        # Swift 内联绿气泡判定优先：完全跳过 BMP/sips 采样与几何猜测。
+        if inline_green is not None:
+            return "self" if inline_green else "peer"
 
         bbox = msg.get("bbox") or {}
         cx = float(msg.get("x", 0.0))
@@ -645,7 +713,8 @@ class WeChatLiveInspector:
         image_path: Optional[Path] = None,
     ) -> List[Dict[str, Any]]:
         """Group wrapped same-sender OCR lines (same timestamp section, dy <= 34px) into chat bubbles."""
-        sampler = _load_bmp_pixel_sampler(image_path) if image_path else None
+        inline_active = _has_inline_colors(messages)
+        sampler = None if inline_active else (_load_bmp_pixel_sampler(image_path) if image_path else None)
         ordered = sorted(messages, key=lambda m: (float(m.get("y", 0.0)), float(m.get("x", 0.0))))
 
         bubbles: List[Dict[str, Any]] = []
@@ -656,7 +725,9 @@ class WeChatLiveInspector:
             txt = (m.get("text") or "").strip()
             if not txt:
                 continue
-            direction = WeChatLiveInspector.classify_line_direction(m, split_x, win_w, sampler=sampler)
+            inline_green = m.get("bubbleGreen") if inline_active and isinstance(m.get("bubbleGreen"), bool) else None
+            direction = WeChatLiveInspector.classify_line_direction(
+                m, split_x, win_w, sampler=sampler, inline_green=inline_green)
             if direction == "system":
                 active_time_marker = unicodedata.normalize("NFKC", txt).strip().rstrip("|｜ ")
                 current = None
@@ -1544,7 +1615,8 @@ class WeChatLiveInspector:
                 break
             prev_digest = digest
 
-            sampler = _load_bmp_pixel_sampler(snap_path)
+            inline_active = _has_inline_colors(right_info["messages"])
+            sampler = None if inline_active else _load_bmp_pixel_sampler(snap_path)
             page_records: List[Dict[str, Any]] = []
             for m in right_info["messages"]:
                 txt = m["text"]
@@ -1552,7 +1624,9 @@ class WeChatLiveInspector:
                 bx = float(bbox.get("x", m["x"]))
                 bw = float(bbox.get("width", 0.0))
                 mid_x = bx + bw / 2.0 if bw > 0 else float(m["x"])
-                direction = self.classify_line_direction(m, split_x, win_w, sampler=sampler)
+                inline_green = m.get("bubbleGreen") if inline_active and isinstance(m.get("bubbleGreen"), bool) else None
+                direction = self.classify_line_direction(
+                    m, split_x, win_w, sampler=sampler, inline_green=inline_green)
                 if direction == "system":
                     active_time_marker = unicodedata.normalize("NFKC", txt).strip().rstrip("|｜ ")
                     kind = "timestamp"
@@ -1645,16 +1719,23 @@ class WeChatLiveInspector:
         ]
 
     @staticmethod
+    def _clean_popout_title(text: str) -> str:
+        """Strip only the known WeChat product prefix; never a fuzzy substring."""
+        cleaned = _clean_title_for_match(text)
+        cleaned = re.sub(r"^(?:微信|WeChat)\s*", "", cleaned, flags=re.IGNORECASE)
+        return normalize_chat_name(cleaned).casefold()
+
+    @staticmethod
     def _match_popout_window(target: str, popouts: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         clean_target = str(target or "").strip()
         if not clean_target or not popouts:
             return None
-        norm_target = normalize_chat_name(_clean_title_for_match(clean_target)).casefold()
+        norm_target = WeChatLiveInspector._clean_popout_title(clean_target)
         for w in popouts:
             title = str(w.get("title") or "").strip()
             if not title:
                 continue
-            if normalize_chat_name(_clean_title_for_match(title)).casefold() == norm_target:
+            if WeChatLiveInspector._clean_popout_title(title) == norm_target:
                 return w
         for w in popouts:
             title = str(w.get("title") or "").strip()

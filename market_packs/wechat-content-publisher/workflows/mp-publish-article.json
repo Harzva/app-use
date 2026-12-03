@@ -1,0 +1,89 @@
+{
+  "id": "wf-wechat-mp-publish-article",
+  "version": 1,
+  "name": "公众号发布长文",
+  "goal": "将本地 Markdown 长文排版并同步至微信公众号草稿箱或编辑页：优先通过 md2wechat API 同步，缺失 API 凭据或 preferApi=false 时自动回退 ego-browser 操作 mp.weixin.qq.com。",
+  "summary": "公众号长文发布流程：Markdown/文案合规检查与 md2wechat 凭据探测 -> md2wechat sync-md 或 ego-browser 草稿同步 -> 人工确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "微信公众号后台 / md2wechat",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "markdownPath",
+      "label": "Markdown 文件路径",
+      "defaultValue": "",
+      "required": true,
+      "description": "待发布的 Markdown 长文绝对路径"
+    },
+    {
+      "name": "title",
+      "label": "文章标题",
+      "defaultValue": "",
+      "required": false,
+      "description": "可选，留空时自动从 Markdown frontmatter 或一级标题提取"
+    },
+    {
+      "name": "theme",
+      "label": "排版主题",
+      "defaultValue": "default",
+      "required": false,
+      "description": "md2wechat 排版主题名称（默认 default）"
+    },
+    {
+      "name": "preferApi",
+      "label": "优先使用 md2wechat API",
+      "defaultValue": "true",
+      "required": false,
+      "description": "默认 true：存在 MP AppID/Secret 时走 md2wechat sync-md；否则自动回退 ego-browser"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认实发 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅同步草稿箱/预览截图；设为 true 时执行最终发表确认"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 cli:md2wechat 与 ego_browser:mp.weixin.qq.com",
+    "Markdown 文件存在且标题/正文无工程内部备注词"
+  ],
+  "safetyGates": [
+    "shadow 模式仅校验 Markdown 文件、文案规范及探测 md2wechat 凭据与回退路由，不发起网络写操作",
+    "prepublish 模式仅保存至公众号草稿箱或生成预览截图，绝不群发",
+    "Web 回退路径遇到扫码登录或安全验证时立即 handOff 给人工"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行公众号长文发布 Runner",
+      "description": "检测 md2wechat 与公众号凭据，优先走 API 同步草稿，否则经 ego-browser 填写公众号图文编辑器。",
+      "runner": "mp_runner",
+      "command": "publish-article",
+      "mutating": true,
+      "params": {
+        "markdownPath": "{{markdownPath}}",
+        "title": "{{title}}",
+        "theme": "{{theme}}",
+        "preferApi": "{{preferApi}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验公众号草稿与群发确认",
+      "description": "请前往公众号草稿箱核对排版、封面与摘要；确认后再决定是否群发。",
+      "message": "请核验公众号长文草稿内容与排版效果，确认无误后再执行正式发布。"
+    }
+  ],
+  "verification": "mp_runner 返回 ok=true 并明确标明 channelBackend (md2wechat_api 或 ego_browser) 及草稿/截图状态。"
+}

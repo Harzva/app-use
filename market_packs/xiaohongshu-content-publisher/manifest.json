@@ -1,0 +1,38 @@
+{
+  "schema": "wechatbot.workflow-plugin/1",
+  "id": "xiaohongshu-content-publisher",
+  "trustTier": "local",
+  "name": "小红书内容发布包（视频 + 图文）",
+  "version": "1.0.0",
+  "description": "面向小红书创作者服务平台的本地受控发布插件：复用本地已登录 Ego Lite 会话与 xhs-publisher 去 AI 味/频控门禁，支持视频与图文笔记的 shadow 本地校验、prepublish 填稿截图确认及扫码风控自动人工移交。",
+  "category": "content-publishing",
+  "author": "Local WatchPaw Studio",
+  "homepage": "https://creator.xiaohongshu.com/",
+  "tags": [
+    "xiaohongshu",
+    "xhs",
+    "creator",
+    "content-publishing",
+    "ego-browser",
+    "xhs-publisher"
+  ],
+  "permissions": [
+    "ego_browser:creator.xiaohongshu.com",
+    "cli:xhs-publisher"
+  ],
+  "runners": {
+    "xhs_runner": {
+      "runtime": "node",
+      "entry": "runners/xhs_runner.mjs",
+      "commands": [
+        "publish-video",
+        "publish-images"
+      ],
+      "description": "Xiaohongshu Creator Center (creator.xiaohongshu.com) publisher via ego-browser with xhs-publisher anti-ban copy & rate audit"
+    }
+  },
+  "workflows": [
+    "workflows/xhs-publish-video.json",
+    "workflows/xhs-publish-images.json"
+  ]
+}

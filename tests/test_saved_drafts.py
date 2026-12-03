@@ -237,8 +237,9 @@ class SavedDraftHTTPTest(unittest.TestCase):
             self.assertEqual(self.request(port, "POST", body=ORIGINAL, origin="https://example.invalid")[0], 403)
             self.assertEqual(self.request(port, "GET", headers={"Host": "example.invalid"}, origin=False)[0], 403)
             self.assertEqual(self.request(port, "GET", headers={"Sec-Fetch-Site": "same-site"})[0], 403)
+            # P0 gate rejects browser simple writes (text/plain) before the route.
             self.assertEqual(self.request(
-                port, "POST", body=ORIGINAL, headers={"Content-Type": "text/plain"})[0], 415)
+                port, "POST", body=ORIGINAL, headers={"Content-Type": "text/plain"})[0], 403)
             self.engine.authorized = False
             self.assertEqual(self.request(port, "POST", body=ORIGINAL)[0], 403)
             self.assertEqual(self.request(port, "GET")[0], 403)
@@ -248,7 +249,8 @@ class SavedDraftHTTPTest(unittest.TestCase):
             state = {"version": 1, "state": "completed"}
             self.assertEqual(self.request(port, "POST", STATE_ROUTE, state, origin=False)[0], 403)
             self.assertEqual(self.request(port, "POST", STATE_ROUTE, state, origin="https://example.invalid")[0], 403)
-            self.assertEqual(self.request(port, "POST", STATE_ROUTE, state, headers={"Content-Type": "text/plain"})[0], 415)
+            # P0 gate rejects browser simple writes (text/plain) before the route.
+            self.assertEqual(self.request(port, "POST", STATE_ROUTE, state, headers={"Content-Type": "text/plain"})[0], 403)
             self.engine.authorized = False
             self.assertEqual(self.request(port, "GET", ROUTE + "/" + DRAFT_ID)[0], 403)
             self.assertEqual(self.request(port, "POST", STATE_ROUTE, state)[0], 403)

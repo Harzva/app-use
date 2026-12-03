@@ -1,0 +1,53 @@
+{
+  "schema": "wechatbot.workflow-plugin/1",
+  "id": "wechat-content-publisher",
+  "trustTier": "official",
+  "name": "微信内容发布包（视频号 + 公众号）",
+  "version": "1.0.0",
+  "description": "面向微信视频号与公众号的按需内容发布插件：支持视频号短视频/图文发布与评论发布、公众号长文（优先 md2wechat API 草稿同步，无 API 凭据时回退 ego-browser）与图片/贴图发布，内置文案合规自检、影子预演与防绕过扫码人工门禁。",
+  "category": "content-publishing",
+  "author": "WeChatBot Official",
+  "homepage": "https://github.com/Harzva/app-use",
+  "repository": "https://github.com/Harzva/app-use",
+  "tags": [
+    "wechat",
+    "channels",
+    "mp",
+    "content-publishing",
+    "ego-browser",
+    "md2wechat"
+  ],
+  "permissions": [
+    "ego_browser:channels.weixin.qq.com",
+    "ego_browser:mp.weixin.qq.com",
+    "cli:md2wechat"
+  ],
+  "runners": {
+    "channels_runner": {
+      "runtime": "node",
+      "entry": "runners/channels_runner.mjs",
+      "commands": [
+        "publish-video",
+        "publish-images",
+        "post-comment"
+      ],
+      "description": "WeChat Channels (channels.weixin.qq.com) deterministic publisher via ego-browser"
+    },
+    "mp_runner": {
+      "runtime": "node",
+      "entry": "runners/mp_runner.mjs",
+      "commands": [
+        "publish-article",
+        "publish-pictures"
+      ],
+      "description": "WeChat Official Account (mp.weixin.qq.com) publisher via md2wechat API or ego-browser"
+    }
+  },
+  "workflows": [
+    "workflows/channels-publish-video.json",
+    "workflows/channels-publish-images.json",
+    "workflows/channels-post-comment.json",
+    "workflows/mp-publish-article.json",
+    "workflows/mp-publish-pictures.json"
+  ]
+}

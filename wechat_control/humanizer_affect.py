@@ -285,7 +285,7 @@ class EuphoriaAffectEngine:
             return {"kind": "friction", "valenceDelta": -0.22, "arousalDelta": 0.25, "emotion": ("caution", 0.55)}
         if any(k in cf for k in ("你是ai", "该不会是ai", "机器人", "套路", "真实诚", "笑死", "哈哈", "卧槽", "离火运", "风水", "瞎聊")):
             return {"kind": "banter_playful", "valenceDelta": 0.24, "arousalDelta": 0.22, "emotion": ("amusement", 0.62)}
-        if any(k in cf for k in ("厉害", "牛", "感谢", "谢谢", "nice", "赞", "靠谱", "真好")):
+        if any(k in cf for k in ("厉害", "挺智能", "牛", "感谢", "谢谢", "nice", "赞", "靠谱", "真好")):
             return {"kind": "praise", "valenceDelta": 0.30, "arousalDelta": 0.16, "emotion": ("joy", 0.65)}
         if any(k in cf for k in ("视频", "文章", "链接", "github", "论文", "isprs", "grsm", "顶刊", "公众号", "视频号")):
             return {"kind": "intellectual_share", "valenceDelta": 0.14, "arousalDelta": 0.18, "emotion": ("curiosity", 0.60)}

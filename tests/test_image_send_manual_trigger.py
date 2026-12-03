@@ -40,6 +40,7 @@ class ImageSendManualTriggerTests(unittest.TestCase):
             "target": "synthetic", "query": "synthetic", "target_window_id": 17, **fields,
         }).encode()
         handler = self.handler_type.__new__(self.handler_type)
+        handler.command = "POST"  # real requests always carry the HTTP method
         handler.path = route
         handler.server = SimpleNamespace(server_port=19001)
         handler.client_address = ("127.0.0.1", 12345)
@@ -69,9 +70,11 @@ class ImageSendManualTriggerTests(unittest.TestCase):
         for route in self.routes:
             for fields, expected in cases:
                 with self.subTest(route=route, fields=fields):
-                    headers = {} if expected else {
-                        "origin": "https://other.invalid", "content_type": "text/plain",
-                    }
+                    # All requests must be browser-safe first; the global HTTP gate
+                    # rejects cross-site/text-plain writes before route dispatch.
+                    # This case verifies the manual-trigger whitelist is bypassed
+                    # on the automatic path with otherwise legitimate headers.
+                    headers = {}
                     self.assertEqual(self.post(route, fields, **headers)[0], 200)
                     self.assertIs(self.engine.send_image.call_args.kwargs["manual_trigger"], expected)
 
@@ -80,13 +83,15 @@ class ImageSendManualTriggerTests(unittest.TestCase):
             ({"origin": "https://other.invalid"}, 403, "local_origin_required"),
             ({"host": "other.invalid:19001", "origin": "http://other.invalid:19001"},
              403, "local_origin_required"),
-            ({"content_type": "text/plain"}, 415, "json_required"),
+            # P0 gate blocks browser simple writes before the route's JSON check.
+            ({"content_type": "text/plain"}, 403, "csrf_blocked"),
         )
         for route in self.routes:
             for headers, status, code in cases:
                 with self.subTest(route=route, headers=headers):
-                    self.assertEqual(self.post(route, {"manualTrigger": True}, **headers),
-                                     (status, {"ok": False, "error_code": code}))
+                    got_status, got_body = self.post(route, {"manualTrigger": True}, **headers)
+                    self.assertEqual(got_status, status)
+                    self.assertEqual(got_body.get("error_code"), code)
         self.assertEqual(self.engine.media_analyzer.mock_calls, [])
         self.engine._require.assert_not_called()
         self.engine.send_image.assert_not_called()

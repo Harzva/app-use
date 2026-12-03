@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from .contact_profiler import CARE_LEVEL_ORDER, normalize_care_level
-from .live_inspector import _matches_target, _slugify_target
+from .live_inspector import _has_inline_colors, _matches_target, _slugify_target
 from .media_link_analyzer import (
     extract_assistant_insights_from_bubbles,
     extract_meeting_password_reply,
@@ -33,6 +33,7 @@ from .media_link_analyzer import (
     is_wechat_ai_assistant_name,
 )
 from .multi_window_scheduler import UnreadDeltaTracker
+from .read_plane import build_default_router, read_plane_enabled
 from .safety import normalize_chat_name
 
 if TYPE_CHECKING:
@@ -140,6 +141,38 @@ class WeChatRealtimeMonitor:
         self.events_path = Path(events_path)
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self.events_path.parent.mkdir(parents=True, exist_ok=True)
+        # Step 3: new read plane is default-on; WECHAT_READ_PLANE=0/off restores the
+        # legacy capture_wechat_ocr path. The router is lazy (no daemon at construction).
+        self.read_plane_enabled = read_plane_enabled()
+        self.read_plane = build_default_router(engine=engine) if self.read_plane_enabled else None
+        self._last_read_cursor: Optional[str] = None
+        self._occluded_this_cycle = False
+
+    def _consume_read_plane_events(self) -> None:
+        """Surface control events and advance the watermark before each poll cycle."""
+        if not self.read_plane_enabled or self.read_plane is None:
+            return
+        events = self.read_plane.poll_control_events(self._last_read_cursor)
+        for event in events:
+            tail = str(event.cursor or "").split(":", 1)[-1]
+            try:
+                current = int(tail)
+            except ValueError:
+                current = 0
+            try:
+                previous = int(str(self._last_read_cursor or "").split(":", 1)[-1])
+            except ValueError:
+                previous = 0
+            if current >= previous:
+                self._last_read_cursor = event.cursor
+            if event.kind == "account_guard":
+                self._append_event("account_guard", event.to_dict())
+                lease = getattr(self.engine, "write_lease", None)
+                if lease is not None and hasattr(lease, "fuse") and not getattr(lease, "is_fused", False):
+                    lease.fuse(account=event.account)
+            elif event.kind == "window_frozen":
+                self._append_event("read_plane_degraded", event.to_dict())
+                self._occluded_this_cycle = True
 
     def _default_state(self) -> Dict[str, Any]:
         return {
@@ -333,8 +366,34 @@ class WeChatRealtimeMonitor:
         bounds = win["bounds"]
         self.engine.inspector.snapshots_dir.mkdir(parents=True, exist_ok=True)
         snap_path = self.engine.inspector.snapshots_dir / "monitor_poll_cur.png"
-        # 统一走 capture_wechat_ocr 封装：窗口定向 + 遮挡重试（裸调用曾占 poll_error 的 71%）
-        ocr_payload = self.engine.capture_wechat_ocr(snap_path, timeout=30.0)
+        if self.read_plane_enabled and self.read_plane is not None:
+            # Layer 2 hot path: resident daemon + inline RGB + native .accurate OCR,
+            # zero PNG and zero sips. Legacy capture is only a cold-start fallback.
+            if self._occluded_this_cycle:
+                self._occluded_this_cycle = False
+                return {
+                    "ok": False,
+                    "error_code": "WINDOW_OCCLUDED_OR_FROZEN",
+                    "error": "WAL advanced twice with a frozen dhash; skipped stale screenshot.",
+                }
+            ocr_payload = self.read_plane.capture_ocr(region="full")
+            if (ocr_payload.get("ok")
+                    and not _has_inline_colors(ocr_payload.get("elements") or [])):
+                # Old binary / mocked native without inline RGB: fall back to the
+                # PNG+sips classifier so bubble direction stays correct.
+                ocr_payload = self.engine.capture_wechat_ocr(snap_path, timeout=30.0)
+            if ocr_payload.get("skipped") or ocr_payload.get("error_code") == "write_lease_active":
+                return {"ok": False, "error_code": "write_lease_active",
+                        "error": "UI reader yielded to an active write lease."}
+            if (not ocr_payload.get("ok")
+                    and ocr_payload.get("error_code") in {
+                        "no_vision_backend", "daemon_unavailable", "cli_no_output",
+                        "cli_failed", "daemon_bad_json", "daemon_eof",
+                    }):
+                ocr_payload = self.engine.capture_wechat_ocr(snap_path, timeout=30.0)
+        else:
+            # Legacy path (WECHAT_READ_PLANE=0/off): unchanged capture_wechat_ocr wrapper.
+            ocr_payload = self.engine.capture_wechat_ocr(snap_path, timeout=30.0)
         if not ocr_payload.get("ok"):
             if ocr_payload.get("pausedByHumanGuard"):
                 return {
@@ -761,6 +820,11 @@ class WeChatRealtimeMonitor:
         ignore_human_guard: bool = False,
     ) -> Dict[str, Any]:
         """Run one incremental scan & optional guarded auto-reply cycle across bound contacts."""
+        try:
+            self._consume_read_plane_events()
+        except Exception as exc:
+            # The new plane must never take down the legacy monitor loop.
+            self._append_event("read_plane_error", {"error": f"{type(exc).__name__}: {exc}"})
         enforce_ctx = (
             self.engine.enforce_human_guard(not ignore_human_guard)
             if hasattr(self.engine, "enforce_human_guard")
@@ -1055,8 +1119,12 @@ class WeChatRealtimeMonitor:
                     break
 
             raw_last_text = str(last_bubble.get("text") or "").strip()
+            sender_name = str(last_bubble.get("sender") or "").strip()
+            is_group_chat = binding.get("role") == "group" or bool(sender_name)
             coalesced_text = str(delta.get("coalescedText") or "").strip()
-            incoming_text = coalesced_text if len(delta.get("unreadPeerBubbles") or []) >= 2 and coalesced_text else raw_last_text
+            incoming_text = raw_last_text
+            if not is_group_chat and len(delta.get("unreadPeerBubbles") or []) >= 2 and coalesced_text:
+                incoming_text = coalesced_text
             msg_sig = _bubble_signature(target, last_bubble, preceding_self)
 
             if msg_sig == c_state.get("lastProcessedPeerSig"):
@@ -1087,7 +1155,23 @@ class WeChatRealtimeMonitor:
                 continue
 
             recent_peer_msgs = [str(b.get("text", "")) for b in bubbles[-8:] if b.get("text")]
-            sender_name = str(last_bubble.get("sender") or "").strip()
+            group_topic = ""
+            if is_group_chat:
+                # A group batch may contain several people; only the newest turn is the question.
+                recent_peer_msgs = []
+                for bubble in bubbles[-9:-1]:
+                    line = str(bubble.get("text") or "").strip()
+                    if not line:
+                        continue
+                    speaker = str(bubble.get("sender") or "").strip()
+                    if bubble.get("direction") == "self":
+                        recent_peer_msgs.append(f"我之前的回复：{line}")
+                    else:
+                        if speaker and line.startswith(f"{speaker}: "):
+                            line = line[len(speaker) + 2:].strip()
+                        recent_peer_msgs.append(f"{speaker or '群成员'}：{line}")
+                        if sender_name and speaker == sender_name:
+                            group_topic = line[:160]
             query_incoming = incoming_text
             if sender_name and incoming_text.startswith(f"{sender_name}: "):
                 query_incoming = incoming_text[len(sender_name) + 2 :].strip() or incoming_text
@@ -1386,6 +1470,8 @@ class WeChatRealtimeMonitor:
                 "recent_out": recent_out,
                 "recent_peer_msgs": recent_peer_msgs,
                 "sender_name": sender_name,
+                "is_group_chat": is_group_chat,
+                "group_topic": group_topic,
                 "active_cards": list(delta.get("activeMediaCards") or []),
                 "resumed_interrupted": resumed_interrupted,
             })
@@ -1414,6 +1500,9 @@ class WeChatRealtimeMonitor:
             mem_ctx = dict(self._memory_context_with_history(t_name) or {})
             if job["sender_name"]:
                 mem_ctx["groupSpeaker"] = job["sender_name"]
+            if job["is_group_chat"]:
+                mem_ctx["isGroupChat"] = True
+                mem_ctx["groupSpeakerTopic"] = job["group_topic"]
             sup_eval = getattr(self.engine, "supervisor_eval", None)
             neg_constraints: List[Dict[str, Any]] = []
             entry_weights: Optional[Dict[str, float]] = None

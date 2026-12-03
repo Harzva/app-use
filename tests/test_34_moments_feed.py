@@ -80,7 +80,7 @@ class FeedParsingTests(unittest.TestCase):
     def test_small_helpers(self):
         self.assertEqual(mf.parse_likes_line("V 心安"), ["心安"])
         self.assertEqual(mf.parse_likes_line("⑦ 心安，苏文璐"), ["心安", "苏文璐"])
-        self.assertEqual(mf.parse_likes_line("• 苏文璐18591926087"), ["苏文璐18591926087"])
+        self.assertEqual(mf.parse_likes_line("• 苏文璐13800138000"), ["苏文璐13800138000"])
         self.assertEqual(mf.parse_likes_line("Victor, Bob"), ["Victor", "Bob"])
         self.assertEqual(mf.parse_likes_line("❤️ 王五"), ["王五"])
         self.assertEqual(mf.parse_comment_line("苏文璐：好的好的"), {"author": "苏文璐", "replyTo": "", "text": "好的好的"})

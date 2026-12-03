@@ -1,0 +1,90 @@
+{
+  "id": "wf-wechat-channels-publish-video",
+  "version": 1,
+  "name": "视频号发布短视频",
+  "goal": "将本地短视频上传至微信视频号创作者平台，填写短标题、描述与话题标签，先经 shadow/prepublish 校验与截图确认，再按 confirmLive 决定是否正式发表。",
+  "summary": "视频号短视频发布流程：本地文件/ffprobe/文案合规自检 -> ego-browser 创作平台上传填写 -> 人工门禁确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "微信视频号创作者平台",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "videoPath",
+      "label": "视频文件路径",
+      "defaultValue": "",
+      "required": true,
+      "description": "本地 MP4/MOV 视频绝对路径"
+    },
+    {
+      "name": "shortTitle",
+      "label": "视频号短标题 (6-16字)",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向观众的 6-16 字短标题，严禁包含开发备注或版本号"
+    },
+    {
+      "name": "description",
+      "label": "视频描述正文",
+      "defaultValue": "",
+      "required": false,
+      "description": "面向真实用户的视频简介文案"
+    },
+    {
+      "name": "hashtags",
+      "label": "话题标签",
+      "defaultValue": "",
+      "required": false,
+      "description": "以空格或逗号分隔的话题标签（如 #效率工具 #视频制作）"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认实发 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅停留在发表前预览与截图；设为 true 才会点击发表"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 ego_browser:channels.weixin.qq.com",
+    "视频文件存在且建议为单轨 48kHz AAC H.264 MP4",
+    "已在 Ego Lite 中登录视频号创作者平台（若未登录将自动移交人工扫码）"
+  ],
+  "safetyGates": [
+    "shadow 模式仅做本地文件、ffprobe 音视频轨及文案合规校验，不启动浏览器",
+    "confirmLive 默认为 false（prepublish 模式），只上传并填写表单与截图，绝不点击发表",
+    "遇到登录二维码或安全验证立即 handOff 给人工处理，严禁绕过"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行视频号短视频发布 Runner",
+      "description": "校验视频文件、ffprobe 音轨与文案规范，并在 prepublish/live 模式下经 ego-browser 填写创作者平台表单。",
+      "runner": "channels_runner",
+      "command": "publish-video",
+      "mutating": true,
+      "params": {
+        "videoPath": "{{videoPath}}",
+        "shortTitle": "{{shortTitle}}",
+        "description": "{{description}}",
+        "hashtags": "{{hashtags}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验视频号预览与发布确认",
+      "description": "请查看保存的截图与页面填写状态；confirmLive=false 时当前未外发，确认无误后再以 confirmLive=true 执行实发。",
+      "message": "请核对视频号创作者平台表单内容与截图。若需正式发表，请将 confirmLive 设为 true 后重新执行。"
+    }
+  ],
+  "verification": "channels_runner 返回 ok=true，shadow/prepublish 校验通过并产出截图（live 模式下确认发表成功）。"
+}

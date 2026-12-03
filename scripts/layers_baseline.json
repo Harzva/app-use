@@ -1,0 +1,11 @@
+{
+  "note": "pre-existing layer violations only; new violations fail the gate",
+  "schema": "wechatbot-layers-baseline/v1",
+  "violations": [
+    "circular_imports:botstudio_bridge<->engine<->mcp_server",
+    "circular_imports:moments_actions<->moments_hub",
+    "mcp_server_reverse_dep:botstudio_bridge->mcp_server",
+    "mcp_server_reverse_dep:guided_preview->mcp_server",
+    "mcp_server_reverse_dep:recommendation_preview->mcp_server"
+  ]
+}

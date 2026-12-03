@@ -1,0 +1,97 @@
+{
+  "id": "wf-xhs-publish-images",
+  "version": 1,
+  "name": "小红书发布图文笔记",
+  "goal": "将多张本地图片上传至小红书创作者服务平台图文发布页，填写去 AI 味标题、正文与话题标签，先经校验与预览截图再由人工确认发布。",
+  "summary": "小红书图文笔记发布流程：本地图片与 xhs-publisher 合规/频控审计 -> ego-browser 图文上传填稿 -> 人工门禁确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "小红书创作者服务平台",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "imagePaths",
+      "label": "图片路径列表",
+      "defaultValue": "",
+      "required": true,
+      "description": "多张本地图片路径，支持 JSON 数组或逗号/换行分隔"
+    },
+    {
+      "name": "title",
+      "label": "笔记标题 (1-20字)",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向真实用户的 1-20 字自然口语标题"
+    },
+    {
+      "name": "body",
+      "label": "笔记正文",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向真实用户的自然口语正文（<=300字，无 Markdown 符号）"
+    },
+    {
+      "name": "hashtags",
+      "label": "话题标签",
+      "defaultValue": "",
+      "required": false,
+      "description": "0-4 个话题标签（如 #养宠日常 #宠物看护）"
+    },
+    {
+      "name": "saveDraft",
+      "label": "暂存草稿 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "prepublish 模式下设为 true 则点击暂存离开；默认 false 保持预览页打开供截图与人工核验"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认实发 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅停留在发布前预览与截图；设为 true 才会点击发布"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 ego_browser:creator.xiaohongshu.com 与 cli:xhs-publisher",
+    "所有图片文件存在且格式为 PNG/JPG/WEBP"
+  ],
+  "safetyGates": [
+    "shadow 模式仅做本地图片与 xhs-publisher 文案/频控审计，不启动浏览器",
+    "confirmLive 默认为 false（prepublish 模式），只填写与截图，绝不点击发布",
+    "遇到登录二维码、短信校验或滑块验证立即 handOff 给人工处理"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行小红书图文笔记发布 Runner",
+      "description": "校验图片列表、文案与频控门禁，并在 prepublish/live 模式下经 ego-browser 上传图片并填写表单。",
+      "runner": "xhs_runner",
+      "command": "publish-images",
+      "mutating": true,
+      "params": {
+        "imagePaths": "{{imagePaths}}",
+        "title": "{{title}}",
+        "body": "{{body}}",
+        "hashtags": "{{hashtags}}",
+        "saveDraft": "{{saveDraft}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验小红书图文预览",
+      "description": "查看上传图片、标题与文案截图；confirmLive=false 未点击发布，确认后再设 confirmLive=true 实发。",
+      "message": "请核对小红书图文上传截图。confirmLive=false 未点击发布，确认后可设 confirmLive=true 正式发布。"
+    }
+  ],
+  "verification": "xhs_runner 返回 ok=true 且图片与文案校验通过，prepublish/live 均保存有效截图。"
+}

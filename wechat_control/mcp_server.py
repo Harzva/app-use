@@ -17,7 +17,18 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .auth_gate import ALL_CAPABILITIES, StudioPluginUnauthorizedError
 from .background_observer import BackgroundObserver
 from .engine import WeChatControlEngine
+from .http_security import (
+    WEBHOOK_PATH,
+    SecurityDecision,
+    apply_security_headers,
+    check_http_request,
+    configured_bot_token,
+    default_ocr_roots,
+    is_allowed_ocr_path,
+    sanitize_error_message,
+)
 from .io_utils import atomic_write_text
+from .read_plane import get_webhook_backend
 from .saved_drafts import SavedDraftError, SavedDraftStore
 
 def _maybe_unquote_target(t: str) -> str:
@@ -1043,6 +1054,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "auto_patch_workflow": {"type": "boolean", "default": False},
                 "heal_agent_id": {"type": "string", "default": ""},
                 "dispatch_mode": {"type": "string", "enum": ["auto", "headless_ax_first", "foreground_hid_only"], "default": "auto"},
+                "execution_mode": {"type": "string", "enum": ["", "dry_run", "shadow", "live"], "default": ""},
             },
             "required": [],
         },
@@ -1306,6 +1318,120 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "market_list_catalog",
+        "description": "List official, community, and local workflow plugins from all configured catalog sources merged with local install/enabled state.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": {"type": "string"},
+                "trust_tier": {"type": "string", "enum": ["official", "community", "local", "all"]},
+                "include_installed": {"type": "boolean", "default": True},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "market_list_installed",
+        "description": "List locally installed workflow plugins with version, trust tier, enabled state, and granted permissions.",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "market_list_sources",
+        "description": "List configured workflow plugin market catalog sources (built-in official + custom registries).",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "market_add_source",
+        "description": "Add a custom workflow plugin registry source (HTTP(S) URL or local index.json path).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "name": {"type": "string", "default": ""},
+                "source_id": {"type": "string", "default": ""},
+                "trust_tier": {"type": "string", "enum": ["official", "community", "local"], "default": "community"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "market_validate_plugin",
+        "description": "Validate a plugin .zip archive (zip-slip/symlink checks, manifest schema, workflow JSONs, runner paths, secret/PII hygiene warnings).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "zip_path": {"type": "string"},
+                "zip_base64": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "market_install_plugin",
+        "description": "Install or upgrade a workflow plugin from catalog plugin_id, URL, local zip/dir path, or base64 zip with SHA-256 verification and fail-closed permission approval gate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plugin_id": {"type": "string"},
+                "source_id": {"type": "string"},
+                "url": {"type": "string"},
+                "zip_path": {"type": "string"},
+                "zip_base64": {"type": "string"},
+                "filename": {"type": "string"},
+                "approve_permissions": {"type": "boolean", "default": False},
+                "grant_permissions": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "market_toggle_plugin",
+        "description": "Enable or disable an installed workflow plugin.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plugin_id": {"type": "string"},
+                "enabled": {"type": "boolean"},
+            },
+            "required": ["plugin_id", "enabled"],
+        },
+    },
+    {
+        "name": "market_uninstall_plugin",
+        "description": "Uninstall an installed workflow plugin and completely remove its plugin directory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plugin_id": {"type": "string"},
+            },
+            "required": ["plugin_id"],
+        },
+    },
+    {
+        "name": "market_package_plugin",
+        "description": "Package local App-Use workflows into a deterministic pure-declarative plugin .zip with catalogEntry and GitHub submission Markdown.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plugin_id": {"type": "string"},
+                "name": {"type": "string"},
+                "version": {"type": "string", "default": "1.0.0"},
+                "description": {"type": "string", "default": ""},
+                "author": {"type": "string", "default": ""},
+                "category": {"type": "string", "default": "custom-workflow"},
+                "trust_tier": {"type": "string", "enum": ["official", "community", "local"], "default": "community"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "workflow_ids": {"type": "array", "items": {"type": "string"}},
+                "workflows": {"type": "array", "items": {"type": "object"}},
+                "homepage": {"type": "string", "default": ""},
+                "repository": {"type": "string", "default": ""},
+                "output_dir": {"type": "string"},
+                "publish_to_registry_path": {"type": "string"},
+            },
+            "required": ["plugin_id", "name"],
+        },
+    },
+    {
         "name": "wechat_onboarding_status",
         "description": "Get zero-FDE tenant onboarding status, active mode (legacy vs customer), available L1 sales packs, and test contacts.",
         "inputSchema": {"type": "object", "properties": {}, "required": []},
@@ -1323,6 +1449,37 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "owner_aliases": {"type": "array", "items": {"type": "string"}},
                 "admin_contacts": {"type": "array", "items": {"type": "string"}},
                 "test_contacts": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "get_business_survey",
+        "description": "Read the structured business-info questionnaire state, preset options schema, and completion metrics.",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "submit_business_survey",
+        "description": "Submit the structured business-info survey (required + optional fields) and sync brand profile, knowledge base, reply tone, forbidden rules, greetings, and test contacts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "businessName": {"type": "string"},
+                "ownerName": {"type": "string"},
+                "industryCategory": {"type": "string"},
+                "productSummary": {"type": "string"},
+                "replyTone": {"type": "string"},
+                "ownerAliases": {"type": "array", "items": {"type": "string"}},
+                "targetCustomers": {"type": "array", "items": {"type": "string"}},
+                "coreAdvantages": {"type": "array", "items": {"type": "string"}},
+                "pricePolicy": {"type": "string"},
+                "priceRange": {"type": "string"},
+                "commonFaqs": {"type": "string"},
+                "forbiddenRules": {"type": "array", "items": {"type": "string"}},
+                "greetingTemplate": {"type": "string"},
+                "leadChannels": {"type": "array", "items": {"type": "string"}},
+                "defaultRemarkPrefix": {"type": "string"},
+                "testContacts": {"type": "array", "items": {"type": "string"}},
             },
             "required": [],
         },
@@ -2009,6 +2166,7 @@ class WeChatMCPServer:
                 auto_patch_workflow=bool(args.get("auto_patch_workflow", False)),
                 heal_agent_id=str(args.get("heal_agent_id") or ""),
                 dispatch_mode=str(args.get("dispatch_mode") or "auto"),
+                execution_mode=str(args.get("execution_mode") or ""),
             )
         if name == "app_use_explore_and_build":
             return self.engine.app_use_explore(
@@ -2152,6 +2310,63 @@ class WeChatMCPServer:
                 respect_human_guard=bool(args.get("respect_human_guard", True)),
                 params=args.get("params") if isinstance(args.get("params"), dict) else None,
             )
+        if name == "market_list_catalog":
+            return self.engine.market_list_catalog(
+                category=args.get("category") or None,
+                trust_tier=args.get("trust_tier") or None,
+                include_installed=bool(args.get("include_installed", True)),
+            )
+        if name == "market_list_installed":
+            return self.engine.market_list_installed()
+        if name == "market_list_sources":
+            return self.engine.market_list_sources()
+        if name == "market_add_source":
+            return self.engine.market_add_source(
+                str(args.get("url") or ""),
+                name=str(args.get("name") or ""),
+                source_id=str(args.get("source_id") or ""),
+                trust_tier=str(args.get("trust_tier") or "community"),
+            )
+        if name == "market_validate_plugin":
+            return self.engine.market_validate_plugin(
+                zip_path=args.get("zip_path") or None,
+                zip_base64=args.get("zip_base64") or None,
+            )
+        if name == "market_install_plugin":
+            return self.engine.market_install_plugin(
+                plugin_id=args.get("plugin_id") or None,
+                source_id=args.get("source_id") or None,
+                url=args.get("url") or None,
+                zip_path=args.get("zip_path") or None,
+                zip_base64=args.get("zip_base64") or None,
+                filename=args.get("filename") or None,
+                approve_permissions=bool(args.get("approve_permissions", False)),
+                grant_permissions=args.get("grant_permissions") if isinstance(args.get("grant_permissions"), list) else None,
+            )
+        if name == "market_toggle_plugin":
+            return self.engine.market_toggle_plugin(
+                str(args.get("plugin_id") or ""),
+                bool(args.get("enabled", True)),
+            )
+        if name == "market_uninstall_plugin":
+            return self.engine.market_uninstall_plugin(str(args.get("plugin_id") or ""))
+        if name == "market_package_plugin":
+            return self.engine.market_package_plugin(
+                plugin_id=str(args.get("plugin_id") or ""),
+                name=str(args.get("name") or ""),
+                version=str(args.get("version") or "1.0.0"),
+                description=str(args.get("description") or ""),
+                author=str(args.get("author") or ""),
+                category=str(args.get("category") or "custom-workflow"),
+                trust_tier=str(args.get("trust_tier") or "community"),
+                tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
+                workflow_ids=args.get("workflow_ids") if isinstance(args.get("workflow_ids"), list) else None,
+                workflows=args.get("workflows") if isinstance(args.get("workflows"), list) else None,
+                homepage=str(args.get("homepage") or ""),
+                repository=str(args.get("repository") or ""),
+                output_dir=args.get("output_dir") or None,
+                publish_to_registry_path=args.get("publish_to_registry_path") or None,
+            )
         if name == "wechat_onboarding_status":
             return self.engine.get_onboarding_status()
         if name == "wechat_onboarding_setup":
@@ -2164,6 +2379,10 @@ class WeChatMCPServer:
                 admin_contacts=args.get("admin_contacts"),
                 test_contacts=args.get("test_contacts"),
             )
+        if name == "get_business_survey":
+            return self.engine.get_business_survey()
+        if name == "submit_business_survey":
+            return self.engine.submit_business_survey(args if isinstance(args, dict) else {})
         if name == "wechat_sales_packs":
             return {"ok": True, "packs": self.engine.list_available_sales_packs()}
         if name == "wechat_training_discover":
@@ -2308,7 +2527,7 @@ class WeChatMCPServer:
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)}],
+                        "content": [{"type": "text", "text": json.dumps({"ok": False, "error": sanitize_error_message(exc)}, ensure_ascii=False)}],
                         "isError": True,
                     },
                 }
@@ -2329,7 +2548,7 @@ class WeChatMCPServer:
             try:
                 req = json.loads(line)
             except json.JSONDecodeError as exc:
-                err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
+                err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": sanitize_error_message(exc)}}
                 sys.stdout.write(json.dumps(err, ensure_ascii=False) + "\n")
                 sys.stdout.flush()
                 continue
@@ -2348,6 +2567,7 @@ def create_http_server(
     preview_secret: Optional[str] = None,
     guided: bool = False,
     integrated: bool = False,
+    bot_token: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """Build the local HTTP Web Control Console + REST API server."""
     if guided and (preview_secret is None or workbench is None):
@@ -2357,6 +2577,9 @@ def create_http_server(
     init_lock = threading.Lock()
     background = BackgroundObserver(engine)
     saved_path = "/api/workbench/saved-drafts"
+    resolved_bot_token = configured_bot_token(bot_token)
+    # One process-local webhook queue shared by every HTTP server instance.
+    webhook_backend = get_webhook_backend()
 
     def inbox():
         nonlocal workbench
@@ -2366,6 +2589,24 @@ def create_http_server(
             return workbench
 
     class Handler(BaseHTTPRequestHandler):
+        def _security_gate(self) -> bool:
+            """Single request-boundary gate shared by do_GET and do_POST."""
+            decision = check_http_request(
+                self,
+                bot_token=resolved_bot_token,
+            )
+            if decision.ok:
+                return True
+            self._send_security_error(decision)
+            return False
+
+        def _send_security_error(self, decision: SecurityDecision) -> None:
+            self._send_json(
+                decision.status,
+                {"ok": False, "error_code": decision.error_code, "error": decision.error},
+                private=True,
+            )
+
         def _workbench_allowed(self, *, post=False):
             # Do not expose tasks or local writes through wildcard binds, DNS aliases or cross-origin forms.
             port = self.server.server_port
@@ -2386,11 +2627,15 @@ def create_http_server(
                     if not 0 < int(self.headers.get("Content-Length", "0")) <= 512:
                         raise WorkbenchError("invalid_body", 400)
                     body = self._read_json()
-                    if not isinstance(body, dict) or set(body) != {"action"}:
+                    if not isinstance(body, dict) or "action" not in body or set(body) - {"action", "targets"}:
                         raise WorkbenchError("invalid_body", 400)
                     if body["action"] == "start":
-                        data = background.start()
-                    elif body["action"] == "stop":
+                        targets = body.get("targets", [])
+                        if (not isinstance(targets, list) or len(targets) > 8
+                                or any(not isinstance(t, str) or not t.strip() or len(t) > 100 for t in targets)):
+                            raise WorkbenchError("invalid_body", 400)
+                        data = background.start(tuple(t.strip() for t in targets))
+                    elif body["action"] == "stop" and "targets" not in body:
                         data = background.stop()
                     else:
                         raise WorkbenchError("invalid_action", 400)
@@ -2539,6 +2784,8 @@ def create_http_server(
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            for name, value in apply_security_headers():
+                self.send_header(name, value)
             if private:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -2561,6 +2808,8 @@ def create_http_server(
             return
 
         def do_GET(self) -> None:  # noqa: N802
+            if not self._security_gate():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
@@ -2785,6 +3034,15 @@ def create_http_server(
                 elif path == "/api/app-use/workflows":
                     bid = str((query.get("bundle_id") or [""])[0]) or None
                     self._send_json(200, engine.app_use_list_workflows(bundle_id=bid))
+                elif path == "/api/market/catalog":
+                    cat_q = str((query.get("category") or [""])[0]) or None
+                    tier_q = str((query.get("trust_tier") or query.get("trustTier") or [""])[0]) or None
+                    inc_inst = str((query.get("include_installed") or query.get("includeInstalled") or ["1"])[0]).lower() not in ("0", "false", "no")
+                    self._send_json(200, engine.market_list_catalog(category=cat_q, trust_tier=tier_q, include_installed=inc_inst))
+                elif path == "/api/market/installed":
+                    self._send_json(200, engine.market_list_installed())
+                elif path == "/api/market/sources":
+                    self._send_json(200, engine.market_list_sources())
                 elif path == "/api/app-use/pipelines":
                     self._send_json(200, engine.app_use_list_pipelines())
                 elif path == "/api/app-use/runs":
@@ -2822,6 +3080,8 @@ def create_http_server(
                     self._send_json(200, engine.workflow_agent_list_chats(limit=limit_v))
                 elif path == "/api/onboarding/status":
                     self._send_json(200, engine.get_onboarding_status())
+                elif path == "/api/business-survey":
+                    self._send_json(200, engine.get_business_survey())
                 elif path == "/api/sales-packs":
                     self._send_json(200, {"ok": True, "packs": engine.list_available_sales_packs()})
                 elif path == "/api/test-contacts":
@@ -2851,9 +3111,15 @@ def create_http_server(
                     ):
                         self._send_json(400, {"ok": False, "error": "Invalid artifact filename"})
                         return
+                    artifact_root = os.environ.get("WECHAT_BOT_ARTIFACT_ROOT", "").strip()
+                    builds_root = (
+                        Path(artifact_root).expanduser()
+                        if artifact_root
+                        else (Path(__file__).resolve().parent.parent.parent / "Builds" / "WeChatBot")
+                    )
                     candidate_dirs = [
-                        Path("/Volumes/SanDisk/Builds/WeChatBot/app-use-runs"),
-                        Path("/Volumes/SanDisk/Builds/WeChatBot/app-use-verify"),
+                        builds_root / "app-use-runs",
+                        builds_root / "app-use-verify",
                     ]
                     insp_snaps = getattr(getattr(engine, "inspector", None), "snapshots_dir", None)
                     if insp_snaps:
@@ -2990,9 +3256,26 @@ def create_http_server(
                         "authorization": engine.auth_gate.get_state(),
                     },
                 )
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": sanitize_error_message(exc)})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._security_gate():
+                return
             path = urlparse(self.path).path
+            if path == WEBHOOK_PATH:
+                # Auth is already enforced above by _security_gate() (hmac.compare_digest,
+                # 503 unconfigured / 401 missing / 403 invalid). Business logic only:
+                # (account, msg_id) idempotent watermark + thread-safe enqueue.
+                try:
+                    body = self._read_json()
+                except (ValueError, UnicodeDecodeError, OSError):
+                    self._send_json(400, {"ok": False, "error_code": "invalid_json"}, private=True)
+                    return
+                result = webhook_backend.enqueue(body)
+                status = 200 if result.get("ok") else 400
+                self._send_json(status, result, private=True)
+                return
             if path.startswith("/api/workbench/"):
                 self._handle_workbench(path, post=True)
                 return
@@ -3002,6 +3285,16 @@ def create_http_server(
             if path == "/api/background-observation":
                 self._handle_background_observation(post=True)
                 return
+            if path == "/api/send-voice":
+                if not self._workbench_allowed(post=True):
+                    self._send_json(403, {"ok": False, "error_code": "local_origin_required"}, private=True)
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self._send_json(415, {"ok": False, "error_code": "json_required"}, private=True)
+                    return
+                if not self.headers.get("Content-Length", "").isdigit() or int(self.headers["Content-Length"]) > 8192:
+                    self._send_json(400, {"ok": False, "error_code": "invalid_body"}, private=True)
+                    return
             try:
                 body = self._read_json()
                 if path in {"/api/search-send-image", "/api/annotate-send-image"}:
@@ -3554,6 +3847,13 @@ def create_http_server(
                     self._send_json(200, res)
                 elif path == "/ocr":
                     img = body.get("image_path")
+                    if img and not is_allowed_ocr_path(img, allowed_roots=default_ocr_roots(engine)):
+                        self._send_json(403, {
+                            "ok": False,
+                            "error_code": "ocr_path_not_allowed",
+                            "error": "image_path must be inside a snapshot/report/export/temp directory.",
+                        }, private=True)
+                        return
                     res = engine.ocr_image(Path(img)) if img else engine.ocr_wechat_window()
                     self._send_json(200 if res.get("ok") else 400, res)
                 elif path == "/send":
@@ -3577,14 +3877,23 @@ def create_http_server(
                         except Exception:
                             pass
                     self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/send-voice":
+                    res = engine.send_voice_attachment(
+                        target=str(body.get("target") or ""),
+                        text=str(body.get("text") or ""),
+                        tone=str(body.get("tone") or "natural"),
+                        dry_run=body.get("dry_run") is not False,
+                        confirm_send=body.get("confirm_send") is True,
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res, private=True)
                 elif path == "/api/send-sticker":
                     res = engine.send_wechat_sticker(
                         target=str(body.get("target") or ""),
                         tab=str(body.get("tab") or "favorites"),
                         slot=int(body.get("slot") or 0),
                         emoji_code=str(body.get("emoji_code") or body.get("emojiCode") or ""),
-                        dry_run=bool(body.get("dry_run", body.get("dryRun", False))),
-                        confirm_send=bool(body.get("confirm_send", body.get("confirmSend", True))),
+                        dry_run=bool(body.get("dry_run", body.get("dryRun", True))),
+                        confirm_send=bool(body.get("confirm_send", body.get("confirmSend", False))),
                         skip_navigation=bool(body.get("skip_navigation", body.get("skipNavigation", False))),
                         target_window_id=int(body["target_window_id"]) if body.get("target_window_id") else None,
                         manual_trigger=bool(body.get("manualTrigger", body.get("manual_trigger", True))),
@@ -3899,6 +4208,7 @@ def create_http_server(
                         auto_patch_workflow=bool(body.get("auto_patch_workflow", body.get("autoPatchWorkflow", False))),
                         heal_agent_id=str(body.get("heal_agent_id") or body.get("healAgentId") or ""),
                         dispatch_mode=str(body.get("dispatch_mode") or body.get("dispatchMode") or "auto"),
+                        execution_mode=str(body.get("execution_mode") or body.get("executionMode") or ""),
                     )
                     self._send_json(200 if res.get("ok") else 400, res)
                 elif path == "/api/app-use/export-kb":
@@ -4114,6 +4424,71 @@ def create_http_server(
                         params=body.get("params") if isinstance(body.get("params"), dict) else None,
                     )
                     self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/sources":
+                    if str(body.get("action") or "").strip().lower() == "remove" or bool(body.get("remove", False)):
+                        res = engine.market_remove_source(str(body.get("source_id") or body.get("sourceId") or body.get("id") or ""))
+                    else:
+                        res = engine.market_add_source(
+                            str(body.get("url") or ""),
+                            name=str(body.get("name") or ""),
+                            source_id=str(body.get("source_id") or body.get("sourceId") or ""),
+                            trust_tier=str(body.get("trust_tier") or body.get("trustTier") or "community"),
+                        )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/sources/remove":
+                    res = engine.market_remove_source(str(body.get("source_id") or body.get("sourceId") or body.get("id") or ""))
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/validate":
+                    res = engine.market_validate_plugin(
+                        zip_path=body.get("zip_path") if "zip_path" in body else body.get("zipPath"),
+                        zip_base64=body.get("zip_base64") if "zip_base64" in body else body.get("zipBase64"),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/install":
+                    gp = body.get("grant_permissions") if "grant_permissions" in body else body.get("grantPermissions")
+                    res = engine.market_install_plugin(
+                        plugin_id=body.get("plugin_id") if "plugin_id" in body else body.get("pluginId"),
+                        source_id=body.get("source_id") if "source_id" in body else body.get("sourceId"),
+                        url=body.get("url"),
+                        zip_path=body.get("zip_path") if "zip_path" in body else body.get("zipPath"),
+                        zip_base64=body.get("zip_base64") if "zip_base64" in body else body.get("zipBase64"),
+                        filename=body.get("filename"),
+                        approve_permissions=bool(body.get("approve_permissions", body.get("approvePermissions", False))),
+                        grant_permissions=gp if isinstance(gp, list) else None,
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/toggle":
+                    res = engine.market_toggle_plugin(
+                        str(body.get("plugin_id") or body.get("pluginId") or body.get("id") or ""),
+                        bool(body.get("enabled", True)),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/uninstall":
+                    res = engine.market_uninstall_plugin(
+                        str(body.get("plugin_id") or body.get("pluginId") or body.get("id") or "")
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/market/package":
+                    tags_v = body.get("tags")
+                    wf_ids = body.get("workflow_ids") if "workflow_ids" in body else body.get("workflowIds")
+                    wfs_v = body.get("workflows")
+                    res = engine.market_package_plugin(
+                        plugin_id=str(body.get("plugin_id") or body.get("pluginId") or ""),
+                        name=str(body.get("name") or ""),
+                        version=str(body.get("version") or "1.0.0"),
+                        description=str(body.get("description") or ""),
+                        author=str(body.get("author") or ""),
+                        category=str(body.get("category") or "custom-workflow"),
+                        trust_tier=str(body.get("trust_tier") or body.get("trustTier") or "community"),
+                        tags=tags_v if isinstance(tags_v, list) else None,
+                        workflow_ids=wf_ids if isinstance(wf_ids, list) else None,
+                        workflows=wfs_v if isinstance(wfs_v, list) else None,
+                        homepage=str(body.get("homepage") or ""),
+                        repository=str(body.get("repository") or ""),
+                        output_dir=body.get("output_dir") if "output_dir" in body else body.get("outputDir"),
+                        publish_to_registry_path=body.get("publish_to_registry_path") if "publish_to_registry_path" in body else body.get("publishToRegistryPath"),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
                 elif path == "/api/onboarding/setup":
                     res = engine.setup_tenant_onboarding(
                         owner_name=body.get("owner_name") if "owner_name" in body else body.get("ownerName"),
@@ -4126,6 +4501,9 @@ def create_http_server(
                         apply_pack=bool(body.get("apply_pack", body.get("applyPack", True))),
                         withdraw_legacy_seeds=bool(body.get("withdraw_legacy_seeds", body.get("withdrawLegacySeeds", True))),
                     )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/business-survey":
+                    res = engine.submit_business_survey(body)
                     self._send_json(200 if res.get("ok") else 400, res)
                 elif path == "/api/training/discover":
                     res = engine.discover_training_corpus(
@@ -4215,7 +4593,7 @@ def create_http_server(
                     },
                 )
             except Exception as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+                self._send_json(400, {"ok": False, "error": sanitize_error_message(exc)})
 
     class LocalServer(ThreadingHTTPServer):
         def shutdown(self) -> None:

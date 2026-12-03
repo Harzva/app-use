@@ -26,10 +26,16 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .io_utils import atomic_write_json
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_SIBLING_BUILDS = Path(os.environ.get("WECHAT_BUILDS_DIR") or (_REPO_ROOT.parent / "Builds"))
 VERIFY_DIR_DEFAULT = (
-    Path("/Volumes/SanDisk/Builds/WeChatBot/douyin-wechat-verify")
-    if Path("/Volumes/SanDisk/Builds").exists()
-    else Path(__file__).resolve().parent.parent / "logs" / "douyin-wechat-verify"
+    Path(os.environ["WECHAT_DOUYIN_VERIFY_DIR"])
+    if os.environ.get("WECHAT_DOUYIN_VERIFY_DIR")
+    else (
+        _SIBLING_BUILDS / "WeChatBot" / "douyin-wechat-verify"
+        if _SIBLING_BUILDS.exists()
+        else _REPO_ROOT / "logs" / "douyin-wechat-verify"
+    )
 )
 
 _AI_SLOP_WORDS: Tuple[str, ...] = (

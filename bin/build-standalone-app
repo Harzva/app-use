@@ -11,12 +11,13 @@ python3 -m wechat_control.local_signing status >/dev/null
 
 VISION_BIN="$ROOT_DIR/bin/wechat-vision-ax"
 BIN_OUT="$ROOT_DIR/bin/wechat-studio-app"
-mkdir -p "$ROOT_DIR/bin" "$ROOT_DIR/dist" "/Volumes/SanDisk/Builds"
+BUILD_TMP_ROOT="${WECHAT_BUILD_TMP_DIR:-${TMPDIR:-/tmp}}"
+mkdir -p "$ROOT_DIR/bin" "$ROOT_DIR/dist" "$BUILD_TMP_ROOT"
 
 APP_VERSION="3.2.0"
 
 # 版本一致性自检：五处版本声明必须一致，漏改即中止构建（防 App/插件版本错位）
-for _vf in pyproject.toml plugin.manifest.json dsh.plugin.json market/wechat-rpa-control.plugin.json; do
+for _vf in pyproject.toml package.json plugin.manifest.json dsh.plugin.json market/wechat-rpa-control.plugin.json; do
   case "$_vf" in
     pyproject.toml) _pat="version = \"${APP_VERSION}\"" ;;
     *) _pat="\"version\": \"${APP_VERSION}\"" ;;
@@ -48,7 +49,7 @@ swiftc -O "$ROOT_DIR/native/wechat_studio_app.swift" \
 chmod +x "$BIN_OUT"
 python3 -m wechat_control.local_signing sign --path "$BIN_OUT" --bundle-id "com.openbot.wechat-studio-app" >/dev/null
 
-TMP_ICON_DIR="$(mktemp -d "/Volumes/SanDisk/Builds/wechat-bot-icon.XXXXXX")"
+TMP_ICON_DIR="$(mktemp -d "${BUILD_TMP_ROOT}/wechat-bot-icon.XXXXXX")"
 trap 'rm -rf "$TMP_ICON_DIR"' EXIT
 ICONSET_DIR="$TMP_ICON_DIR/AppIcon.iconset"
 ICNS_OUT="$TMP_ICON_DIR/AppIcon.icns"
@@ -196,7 +197,7 @@ build_bundle "WeChat Bot.app" "WeChat Bot" "com.openbot.wechat-bot"
 rm -rf "$ROOT_DIR/dist/WeChat Ecosystem Studio.app"
 
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-USER_APPS="/Users/mac/Applications"
+USER_APPS="${HOME}/Applications"
 install_if_needed() {
   local app_name="$1"
   local bundle_id="$2"

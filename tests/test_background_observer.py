@@ -3,6 +3,7 @@ import threading
 import time
 import unittest
 from http.client import HTTPConnection
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from wechat_control.auth_gate import StudioPluginUnauthorizedError
@@ -97,6 +98,50 @@ class BackgroundObserverTest(unittest.TestCase):
         self.assertIsNone(failed["visibleSessions"])
         self.assertEqual(len(self.desktop.calls), 2)
 
+    def test_group_observation_reads_only_selected_windows_and_tracks_new_peers(self):
+        self.desktop.capabilities.add("read_messages")
+        messages = [{"direction": "peer", "text": "可见旧消息"}]
+        self.desktop.inspector = SimpleNamespace(
+            extract_structured_bubbles=lambda frame, **_: {"bubbles": frame["bubbles"]},
+        )
+        bounds = {"width": 800, "height": 600}
+        windows = [
+            {"windowID": i, "title": title, "isMainWindow": False, "bounds": bounds}
+            for i, title in ((20, "非目标"), (21, "OpenBot"), (22, "AI大舞台有才你就来（15）"))
+        ]
+        second_window_error = "window_occluded"
+
+        def native(args, timeout):
+            self.desktop.calls.append(args)
+            if args == ["status"]:
+                return {"ok": True, "screenCaptureTrusted": True, "windows": windows}
+            if args == ["capture-ocr", "--no-activate", "--window-id", "21"]:
+                return {"ok": True, "windowID": 21, "windowTitle": "OpenBot",
+                        "imageWidth": 800, "imageHeight": 600,
+                        "elements": [{"center": {"x": 10, "y": 30}}], "bubbles": list(messages)}
+            if args == ["capture-ocr", "--no-activate", "--window-id", "22"]:
+                return {"ok": False, "error_code": second_window_error}
+            self.fail(f"Unexpected desktop action: {args!r}")
+
+        self.desktop._run_native = native
+        self.observer.start(("openbot", "AI 大舞台有才你就来"))
+        first = self.wait_for(lambda s: len(s["groups"]) == 2)
+        self.assertEqual([g["state"] for g in first["groups"]], ["listening", "not_capturable"])
+        self.assertEqual(first["groups"][0]["newMessages"], 0)
+        self.assertNotIn("可见旧消息", json.dumps(first, ensure_ascii=False))
+        second_window_error = "window_not_shared"
+        protected = self.wait_for(lambda s: s["groups"][1]["state"] == "not_shared")
+        self.assertEqual(protected["groups"][1]["newMessages"], 0)
+
+        messages += [{"direction": "self", "text": "手动发出的消息"},
+                     {"direction": "peer", "sender": "小周", "text": "一条新消息"}]
+        second = self.wait_for(lambda s: s["groups"][0]["newMessages"] == 1)
+        self.assertEqual(second["groups"][0]["latestMessage"], {"sender": "小周", "text": "一条新消息"})
+        repeated = self.wait_for(lambda s: s["checks"] > second["checks"])
+        self.assertEqual(repeated["groups"][0]["newMessages"], 1)
+        self.observer.stop()
+        self.assertEqual(self.observer.status()["groups"], [])
+
     def test_http_only_local_user_can_start_and_stop_an_inflight_check(self):
         self.desktop.visible = True
         self.desktop.frame_can_finish.clear()
@@ -123,6 +168,9 @@ class BackgroundObserverTest(unittest.TestCase):
 
         self.assertEqual(request("GET")[1]["state"], "standby")
         self.assertEqual(request("POST", {"action": "start"}, "https://outside.example")[0], 403)
+        self.assertEqual(request("POST", {"action": "start", "targets": "群名"})[0], 400)
+        self.assertEqual(request("POST", {"action": "start", "targets": ["目标群"]})[1]["error_code"],
+                         "authorization_required")
         self.desktop.capabilities.remove("ocr")
         self.assertEqual(request("POST", {"action": "start"})[1]["error_code"], "authorization_required")
         self.assertEqual(self.desktop.calls, [])

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import uuid
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,7 +80,35 @@ class StudioAuthGate:
             data = json.loads(raw)
             if not isinstance(data, dict):
                 raise ValueError("auth state must be a JSON object")
-            return data
+            expected_digest = data.get("digestSha256")
+            if expected_digest is None:
+                # Very old receipts predate the digest field: warn but do not
+                # lock out existing users. The next write upgrades the receipt.
+                legacy = dict(data)
+                legacy["digestSha256"] = None
+                legacy["digestStatus"] = "legacy_without_digest"
+                warnings.warn(
+                    "Bot Studio authorization receipt has no digestSha256; "
+                    "accepted as legacy but should be re-granted.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return legacy
+            if not hmac.compare_digest(str(expected_digest), self._compute_digest(data)):
+                return {
+                    "schema": "openbot.studio-plugin-auth/1",
+                    "pluginId": "openbot.plugin.wechat-rpa-control",
+                    "authorized": False,
+                    "grantId": None,
+                    "authorizedBy": None,
+                    "capabilities": [],
+                    "digestSha256": expected_digest,
+                    "digestStatus": "mismatch",
+                    "reason": "Fail-closed: authorization receipt digest does not match its contents.",
+                }
+            verified = dict(data)
+            verified["digestStatus"] = "verified"
+            return verified
         except Exception as exc:
             return {
                 "schema": "openbot.studio-plugin-auth/1",

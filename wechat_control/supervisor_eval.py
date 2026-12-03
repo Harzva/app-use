@@ -1015,6 +1015,37 @@ class SupervisorEvalEngine:
         )
         return int(cur.lastrowid)
 
+    def upsert_survey_negative_constraints(self, rules: Iterable[str]) -> int:
+        """Idempotently replace global negative constraints sourced from the business survey."""
+        clean_rules: List[str] = []
+        seen: set[str] = set()
+        for raw_rule in rules or ():
+            clean = str(raw_rule or "").strip()
+            if not clean:
+                continue
+            key = clean.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            clean_rules.append(clean)
+
+        now = _utc_iso_now()
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM negative_constraints WHERE source_contact = ?", ("business-survey",))
+            inserted = 0
+            for rule in clean_rules:
+                self._insert_negative_constraint_unlocked(
+                    conn,
+                    trigger_text="全局业务红线",
+                    bad_reply="",
+                    rule_text=rule,
+                    corrected_reply="",
+                    source_contact="business-survey",
+                    now=now,
+                )
+                inserted += 1
+        return inserted
+
     def _insert_golden_exemplar_unlocked(
         self,
         conn: sqlite3.Connection,

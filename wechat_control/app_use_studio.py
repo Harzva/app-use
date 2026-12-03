@@ -15,9 +15,11 @@ import copy
 import hashlib
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -47,6 +49,58 @@ if TYPE_CHECKING:
     from .engine import WeChatControlEngine
 
 
+PLUGIN_RUNNER_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ")
+PLUGIN_RUNNER_OUTPUT_LIMIT = 512 * 1024
+
+
+def _real_user_home() -> Path:
+    """Resolve the UID's real home directory without hardcoding any username."""
+    try:
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        if pw_dir:
+            return Path(pw_dir)
+    except Exception:
+        pass
+    return Path.home()
+
+
+def build_plugin_runner_env() -> Dict[str, str]:
+    """Build a minimal env from scratch; never inherit host secrets."""
+    home = Path.home()
+    real_home = _real_user_home()
+    extra_bins = [
+        str(home / ".local" / "bin"),
+        str(home / ".hermes" / "node" / "bin"),
+        str(real_home / ".local" / "bin"),
+        str(real_home / ".hermes" / "node" / "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+    ]
+    base_parts = [p for p in os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").split(os.pathsep) if p]
+    deduped_path: List[str] = []
+    for part in extra_bins + base_parts:
+        if part not in deduped_path:
+            deduped_path.append(part)
+    env: Dict[str, str] = {
+        "PATH": os.pathsep.join(deduped_path),
+        "HOME": str(home),
+        "LANG": os.environ.get("LANG", "zh_CN.UTF-8"),
+        "LC_ALL": os.environ.get("LC_ALL", "zh_CN.UTF-8"),
+        "TMPDIR": os.environ.get("TMPDIR") or tempfile.gettempdir(),
+        "TZ": os.environ.get("TZ", "Asia/Shanghai"),
+    }
+    return {k: str(v) for k, v in env.items() if k in PLUGIN_RUNNER_ENV_KEYS}
+
+
+def truncate_runner_output(text: Any) -> tuple[str, bool]:
+    """Cap captured stdout/stderr at 512KiB and report whether it was truncated."""
+    raw = str(text or "")
+    data = raw.encode("utf-8", "replace")
+    if len(data) <= PLUGIN_RUNNER_OUTPUT_LIMIT:
+        return raw, False
+    return data[:PLUGIN_RUNNER_OUTPUT_LIMIT].decode("utf-8", "ignore"), True
+
+
 SUPPORTED_STEP_ACTIONS = (
     "activate_app",
     "inspect_ui",
@@ -62,6 +116,7 @@ SUPPORTED_STEP_ACTIONS = (
     "branch_if",
     "builtin_tool",
     "assert_check",
+    "plugin_runner",
 )
 
 WHITELISTED_BUILTIN_TOOLS = (
@@ -194,11 +249,14 @@ def _slugify(value: str, default: str = "app") -> str:
 
 
 def _sandisk_artifact_dir(engine: "WeChatControlEngine", subdir: str) -> Path:
-    sandisk_root = Path("/Volumes/SanDisk")
-    if sandisk_root.is_dir():
-        target = sandisk_root / "Builds" / "WeChatBot" / subdir
-    else:
-        target = engine.inspector.snapshots_dir / subdir
+    custom_root = os.environ.get("WECHAT_BOT_ARTIFACT_ROOT", "").strip()
+    if custom_root:
+        custom_path = Path(custom_root).expanduser()
+        if custom_path.is_dir():
+            target = custom_path / subdir
+            target.mkdir(parents=True, exist_ok=True)
+            return target
+    target = engine.inspector.snapshots_dir / subdir
     target.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -355,6 +413,7 @@ class AppUseStudio:
         self._risk_pacer = AntiRiskPacer()
         self._lanes = ConcurrencyLaneTracker()
         self._cli_runner = cli_runner or subprocess.run
+        self.workflow_market: Optional[Any] = None
         self._state: Dict[str, Any] = self._load_store()
         self._pipelines_state: Dict[str, Any] = self._load_pipelines()
         self._idempotency_ledger: Dict[str, Any] = self._load_idempotency_ledger()
@@ -506,12 +565,13 @@ class AppUseStudio:
 
     def _find_cli_binary(self, binary_name: str) -> Optional[str]:
         search_dirs = [
-            "/Users/mac/.local/bin",
+            str(Path.home() / ".local" / "bin"),
+            str(_real_user_home() / ".local" / "bin"),
             "/opt/homebrew/bin",
             "/usr/local/bin",
             os.environ.get("PATH", ""),
         ]
-        joined_path = ":".join(d for d in search_dirs if d)
+        joined_path = os.pathsep.join(d for d in search_dirs if d)
         return shutil.which(binary_name, path=joined_path)
 
     def list_builder_agents(self, *, refresh_models: bool = False) -> Dict[str, Any]:
@@ -1195,9 +1255,10 @@ class AppUseStudio:
             f"注意：你处于只读规划模式，严禁修改任何文件，请直接输出一个合法 JSON 对象。\n\n"
             f"{user_prompt}"
         )
+        real_home = str(_real_user_home())
         env = dict(os.environ)
-        env["HOME"] = "/Users/mac"
-        env["PATH"] = f"/Users/mac/.local/bin:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+        env["HOME"] = real_home
+        env["PATH"] = f"{real_home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
 
         if bin_name == "claude":
             cmd = [bin_path, "-p", combined_prompt, "--output-format", "text"]
@@ -1588,10 +1649,24 @@ class AppUseStudio:
     # Workflow CRUD & Knowledge Base Export
     # ------------------------------------------------------------------
 
+    def _get_workflow(self, workflow_id: str) -> Optional[Dict[str, Any]]:
+        wid = str(workflow_id or "").strip()
+        if not wid:
+            return None
+        local = (self._state.get("workflows") or {}).get(wid)
+        if isinstance(local, dict):
+            return dict(local)
+        if self.workflow_market is not None:
+            for pwf in self.workflow_market.list_enabled_workflows():
+                if isinstance(pwf, dict) and str(pwf.get("id") or "").strip() == wid:
+                    return dict(pwf)
+        return None
+
     def list_workflows(self, *, bundle_id: Optional[str] = None) -> Dict[str, Any]:
         wf_map = self._state.get("workflows") or {}
         order = self._state.get("order") or list(wf_map.keys())
         items: List[Dict[str, Any]] = []
+        seen_ids: Set[str] = set()
         bid_filter = (bundle_id or "").strip().casefold()
         for wid in order:
             wf = wf_map.get(wid)
@@ -1601,7 +1676,14 @@ class AppUseStudio:
                 t_bid = str((wf.get("targetApp") or {}).get("bundleID") or "").casefold()
                 if t_bid != bid_filter:
                     continue
+            seen_ids.add(str(wf.get("id") or wid))
             items.append(wf)
+        if self.workflow_market is not None:
+            for pwf in self.workflow_market.list_enabled_workflows(bundle_id=bundle_id):
+                pwid = str(pwf.get("id") or "").strip()
+                if pwid and pwid not in seen_ids:
+                    seen_ids.add(pwid)
+                    items.append(pwf)
         return {
             "ok": True,
             "count": len(items),
@@ -1641,6 +1723,15 @@ class AppUseStudio:
     def delete_workflow(self, workflow_id: str) -> Dict[str, Any]:
         wid = str(workflow_id or "").strip()
         wf_map = self._state.setdefault("workflows", {})
+        if wid not in wf_map and self.workflow_market is not None:
+            for pwf in self.workflow_market.list_enabled_workflows():
+                if isinstance(pwf, dict) and str(pwf.get("id") or "").strip() == wid:
+                    return {
+                        "ok": False,
+                        "deleted": False,
+                        "error_code": "PLUGIN_WORKFLOW_READONLY",
+                        "error": f"流程 {wid} 来自已安装插件 {pwf.get('pluginId') or ''}，请通过插件市场停用或卸载。",
+                    }
         existed = wid in wf_map
         wf_map.pop(wid, None)
         self._state["order"] = [x for x in (self._state.get("order") or []) if x != wid]
@@ -1649,7 +1740,7 @@ class AppUseStudio:
 
     def export_sop_to_kb(self, workflow_id: str) -> Dict[str, Any]:
         wid = str(workflow_id or "").strip()
-        wf = (self._state.get("workflows") or {}).get(wid)
+        wf = self._get_workflow(wid)
         if not isinstance(wf, dict):
             return {"ok": False, "error_code": "workflow_not_found", "error": f"未找到流程 {wid}"}
         tapp = wf.get("targetApp") or {}
@@ -1919,7 +2010,7 @@ class AppUseStudio:
     ) -> Dict[str, Any]:
         """Validate (dry_run), shadow-test (execution_mode='shadow'), or execute live (confirm_run=True)."""
         if workflow_id:
-            stored = (self._state.get("workflows") or {}).get(str(workflow_id).strip())
+            stored = self._get_workflow(str(workflow_id).strip())
             if not isinstance(stored, dict):
                 return {"ok": False, "error_code": "workflow_not_found", "error": f"未找到流程 {workflow_id}"}
             wf = dict(stored)
@@ -2305,6 +2396,34 @@ class AppUseStudio:
                         cap_v = str(st.get("captureAs") or st.get("outputVar") or "draft_text").strip()
                         if cap_v:
                             provenance[cap_v] = "draft_generated"
+                    elif action == "plugin_runner":
+                        p_id = str(wf.get("pluginId") or "").strip()
+                        r_id = str(st.get("runner") or "").strip()
+                        if not p_id or self.workflow_market is None:
+                            lane_error = "PLUGIN_RUNNER_DENIED: plugin_runner 仅允许在已安装并启用的插件工作流中调用"
+                            return {
+                                "ok": False,
+                                "runId": run_id,
+                                "dryRun": True,
+                                "executionMode": eff_mode,
+                                "failedStep": idx,
+                                "error_code": "PLUGIN_RUNNER_DENIED",
+                                "error": lane_error,
+                                "stepResults": step_results,
+                            }
+                        r_chk = self.workflow_market.resolve_runner(p_id, r_id)
+                        if not r_chk.get("ok"):
+                            lane_error = str(r_chk.get("error") or "PLUGIN_RUNNER_DENIED")
+                            return {
+                                "ok": False,
+                                "runId": run_id,
+                                "dryRun": True,
+                                "executionMode": eff_mode,
+                                "failedStep": idx,
+                                "error_code": str(r_chk.get("error_code") or "PLUGIN_RUNNER_DENIED"),
+                                "error": lane_error,
+                                "stepResults": step_results,
+                            }
 
                     pt, source = self._resolve_element_point(st, latest_inspect)
                     if pt is None and self_heal:
@@ -3560,6 +3679,224 @@ class AppUseStudio:
                     )
                     continue
 
+                if action == "plugin_runner":
+                    plugin_id = str(wf.get("pluginId") or "").strip()
+                    runner_id = str(st.get("runner") or "").strip()
+                    command = str(st.get("command") or "").strip()
+                    if not plugin_id or self.workflow_market is None:
+                        lane_error = "PLUGIN_RUNNER_DENIED: plugin_runner 仅允许在已安装并启用的插件工作流中调用"
+                        step_results.append({"step": idx, "action": action, "ok": False, "error_code": "PLUGIN_RUNNER_DENIED", "error": lane_error})
+                        return {
+                            "ok": False,
+                            "runId": run_id,
+                            "dryRun": False,
+                            "executionMode": eff_mode,
+                            "failedStep": idx,
+                            "error_code": "PLUGIN_RUNNER_DENIED",
+                            "error": lane_error,
+                            "riskProfile": risk_profile,
+                            "dispatchSummary": _dispatch_summary(),
+                            "capturedVars": captured_vars,
+                            "shadowPreviews": shadow_previews,
+                            "toolResults": tool_results,
+                            "assertionResults": assertion_results,
+                            "stepResults": step_results,
+                        }
+                    r_res = self.workflow_market.resolve_runner(plugin_id, runner_id)
+                    if not r_res.get("ok"):
+                        err_cd = str(r_res.get("error_code") or "PLUGIN_RUNNER_DENIED")
+                        lane_error = str(r_res.get("error") or err_cd)
+                        step_results.append({"step": idx, "action": action, "ok": False, "error_code": err_cd, "error": lane_error})
+                        return {
+                            "ok": False,
+                            "runId": run_id,
+                            "dryRun": False,
+                            "executionMode": eff_mode,
+                            "failedStep": idx,
+                            "error_code": err_cd,
+                            "error": lane_error,
+                            "riskProfile": risk_profile,
+                            "dispatchSummary": _dispatch_summary(),
+                            "capturedVars": captured_vars,
+                            "shadowPreviews": shadow_previews,
+                            "toolResults": tool_results,
+                            "assertionResults": assertion_results,
+                            "stepResults": step_results,
+                        }
+
+                    runner_params = _substitute_params(dict(st.get("params") or {}), merged_params)
+                    confirm_raw = st.get("confirmLive")
+                    if confirm_raw is None:
+                        confirm_raw = runner_params.get("confirmLive", merged_params.get("confirmLive", False))
+                    confirm_live_flag = (
+                        confirm_raw is True
+                        or str(confirm_raw or "").strip().lower() in ("1", "true", "yes", "on")
+                    )
+                    if shadow_mode or dry_run:
+                        runner_mode = "shadow"
+                    elif confirm_live_flag:
+                        runner_mode = "live"
+                    else:
+                        runner_mode = "prepublish"
+
+                    cap_var = str(st.get("captureAs") or f"runner_{runner_id}").strip()
+                    is_mutating = bool(st.get("mutating", False))
+                    idem_key = ""
+                    if is_mutating and runner_mode == "live":
+                        payload_digest = hashlib.sha256(
+                            json.dumps(runner_params, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                        ).hexdigest()[:16]
+                        idem_key = str(st.get("idempotencyKey") or f"{wf.get('id', '')}:{plugin_id}:{runner_id}:{command}:{payload_digest}").strip()
+
+                    entries = self._idempotency_ledger.setdefault("entries", {})
+                    if is_mutating and runner_mode == "live" and idem_key in entries and not bool(st.get("ignoreIdempotency")):
+                        prev_e = dict(entries[idem_key])
+                        r_out = {"ok": True, "deduplicated": True, "idempotencyKey": idem_key, "previousResult": prev_e.get("result")}
+                        tool_results[cap_var] = r_out
+                        captured_vars[cap_var] = json.dumps(r_out, ensure_ascii=False)
+                        merged_params[cap_var] = captured_vars[cap_var]
+                        provenance[cap_var] = "tool_result"
+                        step_results.append(
+                            {
+                                "step": idx,
+                                "action": action,
+                                "title": st.get("title", ""),
+                                "runner": runner_id,
+                                "command": command,
+                                "runnerMode": runner_mode,
+                                "ok": True,
+                                "deduplicated": True,
+                                "idempotencyKey": idem_key,
+                                "elapsedMs": round((time.perf_counter() - step_t0) * 1000.0, 1),
+                            }
+                        )
+                        continue
+
+                    run_env = build_plugin_runner_env()
+                    node_bin = shutil.which("node", path=run_env.get("PATH", "")) or "node"
+                    cmd = [
+                        node_bin,
+                        r_res["entryPath"],
+                        "--command",
+                        command,
+                        "--mode",
+                        runner_mode,
+                        "--payload-json",
+                        json.dumps(runner_params, ensure_ascii=False),
+                    ]
+
+                    r_parsed: Optional[Dict[str, Any]] = None
+                    proc_rc = -1
+                    proc_err = ""
+                    stdout_truncated = False
+                    stderr_truncated = False
+                    try:
+                        proc = self._cli_runner(
+                            cmd,
+                            capture_output=True,
+                            text=True,
+                            timeout=180,
+                            env=run_env,
+                            cwd=r_res["pluginDir"],
+                        )
+                        proc_rc = int(getattr(proc, "returncode", 0))
+                        stdout_txt, stdout_truncated = truncate_runner_output(getattr(proc, "stdout", ""))
+                        stderr_txt, stderr_truncated = truncate_runner_output(getattr(proc, "stderr", ""))
+                        for ln in reversed(stdout_txt.splitlines()):
+                            s_ln = ln.strip()
+                            if not s_ln:
+                                continue
+                            try:
+                                cand = json.loads(s_ln)
+                                if isinstance(cand, dict):
+                                    r_parsed = cand
+                                    break
+                            except Exception:
+                                continue
+                        if r_parsed is None:
+                            r_parsed = _extract_first_json_object(stdout_txt)
+                        if proc_rc != 0 and (not r_parsed or r_parsed.get("ok") is not False):
+                            proc_err = stderr_txt.strip()[:300] or stdout_txt.strip()[:300] or f"exit code {proc_rc}"
+                    except Exception as exc:
+                        proc_err = str(exc)
+
+                    if r_parsed is None or not r_parsed.get("ok") or (proc_rc != 0 and not r_parsed.get("ok")):
+                        err_cd = str((r_parsed or {}).get("error_code") or "PLUGIN_RUNNER_FAILED")
+                        lane_error = str((r_parsed or {}).get("error") or proc_err or f"plugin_runner {runner_id}:{command} failed")
+                        step_results.append(
+                            {
+                                "step": idx,
+                                "action": action,
+                                "title": st.get("title", ""),
+                                "runner": runner_id,
+                                "command": command,
+                                "runnerMode": runner_mode,
+                                "ok": False,
+                                "error_code": err_cd,
+                                "error": lane_error,
+                                "outputTruncated": {"stdout": stdout_truncated, "stderr": stderr_truncated},
+                                "elapsedMs": round((time.perf_counter() - step_t0) * 1000.0, 1),
+                            }
+                        )
+                        return {
+                            "ok": False,
+                            "runId": run_id,
+                            "dryRun": False,
+                            "executionMode": eff_mode,
+                            "failedStep": idx,
+                            "error_code": err_cd,
+                            "error": lane_error,
+                            "riskProfile": risk_profile,
+                            "dispatchSummary": _dispatch_summary(),
+                            "capturedVars": captured_vars,
+                            "shadowPreviews": shadow_previews,
+                            "toolResults": tool_results,
+                            "assertionResults": assertion_results,
+                            "stepResults": step_results,
+                        }
+
+                    if is_mutating and runner_mode == "live" and idem_key:
+                        entries[idem_key] = {
+                            "tool": f"plugin_runner:{plugin_id}:{runner_id}:{command}",
+                            "at": _utc_iso_now(),
+                            "result": {"ok": True, "mode": runner_mode, "command": command},
+                        }
+                        self._save_idempotency_ledger()
+
+                    tool_results[cap_var] = r_parsed
+                    captured_vars[cap_var] = json.dumps(r_parsed, ensure_ascii=False)
+                    merged_params[cap_var] = captured_vars[cap_var]
+                    provenance[cap_var] = "tool_result"
+
+                    if shadow_mode:
+                        shadow_previews.append(
+                            {
+                                "step": idx,
+                                "action": action,
+                                "kind": f"plugin_runner:{plugin_id}:{runner_id}",
+                                "runner": runner_id,
+                                "command": command,
+                                "mode": runner_mode,
+                                "preview": r_parsed,
+                            }
+                        )
+
+                    step_results.append(
+                        {
+                            "step": idx,
+                            "action": action,
+                            "title": st.get("title", ""),
+                            "runner": runner_id,
+                            "command": command,
+                            "runnerMode": runner_mode,
+                            "ok": True,
+                            "captured": {cap_var: r_parsed},
+                            "outputTruncated": {"stdout": stdout_truncated, "stderr": stderr_truncated},
+                            "elapsedMs": round((time.perf_counter() - step_t0) * 1000.0, 1),
+                        }
+                    )
+                    continue
+
                 if action == "assert_check":
                     ev_src = str(st.get("evidenceSource") or "").strip()
                     t_var = str(st.get("targetVar") or "").strip()
@@ -4524,7 +4861,7 @@ class AppUseStudio:
     def export_workflow_as_skill(self, workflow_id: str, *, out_dir: Optional[str] = None) -> Dict[str, Any]:
         """Export a saved App-Use workflow + SOP into a standalone portable Agent Skill folder."""
         wid = str(workflow_id or "").strip()
-        wf = (self._state.get("workflows") or {}).get(wid)
+        wf = self._get_workflow(wid)
         if not isinstance(wf, dict):
             return {"ok": False, "error_code": "workflow_not_found", "error": f"未找到流程 {wid}"}
 
@@ -5045,7 +5382,7 @@ description: "Meta-RPA Generalization Skill for macOS: turn ANY unseen desktop a
 ## 安全红线（必须严格遵守）
 1. 任何未经用户确认的高风险动作（外发消息、支付、删除、提交表单）必须在关键步骤保留 `pause_for_human`。
 2. 实机运行始终尊重 `HumanActivityGuard`；用户键鼠活跃时立即让路。
-3. 导出 Skill 与截图存证统一存放在 `/Volumes/SanDisk/Builds/WeChatBot/`，不写内盘垃圾缓存。
+3. 导出 Skill 与截图存证统一存放在 `$WECHAT_BOT_ARTIFACT_ROOT`（默认应用快照目录），不写内盘垃圾缓存。
 """
 
     def install_meta_skill(
@@ -5069,7 +5406,8 @@ description: "Meta-RPA Generalization Skill for macOS: turn ANY unseen desktop a
         linked_targets: List[Dict[str, str]] = []
 
         if install_global:
-            eff_global_root = Path(global_skills_root) if global_skills_root else Path("/Users/mac/.agents/skills")
+            real_home = _real_user_home()
+            eff_global_root = Path(global_skills_root) if global_skills_root else (real_home / ".agents" / "skills")
             canonical_dir = eff_global_root / "app-use-meta-builder"
             canonical_dir.mkdir(parents=True, exist_ok=True)
             canonical_md = canonical_dir / "SKILL.md"
@@ -5080,10 +5418,9 @@ description: "Meta-RPA Generalization Skill for macOS: turn ANY unseen desktop a
                 candidate_roots = [Path(r) for r in symlink_roots]
             else:
                 candidate_roots = [
-                    Path("/Users/mac/Library/Application Support/Antigravity Google/home/.gemini/config/skills"),
-                    Path("/Users/mac/.codex/skills"),
-                    Path("/Users/mac/.codex-managed-agent/accounts/harzva-2a5155e0/skills"),
-                    Path("/Users/mac/.config/opencode/skills"),
+                    real_home / "Library" / "Application Support" / "Antigravity Google" / "home" / ".gemini" / "config" / "skills",
+                    real_home / ".codex" / "skills",
+                    real_home / ".config" / "opencode" / "skills",
                 ]
 
             for root_dir in candidate_roots:

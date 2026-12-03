@@ -113,10 +113,29 @@ def serve_mcp(data):
         print(json.dumps(output), flush=True)
 
 
+def _default_builds_dir() -> Path:
+    env_dir = os.environ.get("WECHAT_STUDIO_BUILDS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    sibling = Path(__file__).resolve().parents[2] / "Builds" / "wechat-studio"
+    if sibling.is_dir():
+        return sibling
+    volumes_dir = Path("/Volumes")
+    if volumes_dir.is_dir():
+        try:
+            for vol in sorted(volumes_dir.iterdir()):
+                cand = vol / "Builds" / "wechat-studio"
+                if cand.is_dir():
+                    return cand
+        except OSError:
+            pass
+    return Path.home() / "Builds" / "wechat-studio"
+
+
 def validate_integrated_live(data, options, *, resources=None, builds=None):
-    """Recheck the signed-bundle and fresh, private SanDisk profile contract in the service."""
+    """Recheck the signed-bundle and fresh, private builds profile contract in the service."""
     resources = resources or Path(__file__).resolve().parents[1]
-    builds = builds or Path("/Volumes/SanDisk/Builds/wechat-studio")
+    builds = builds or _default_builds_dir()
     run = resources.parents[2] if len(resources.parents) > 2 else builds
     if (len(options) != 3 or not resources.is_absolute() or run.parent != builds
             or resources != run / "WeBot.app" / "Contents" / "Resources"

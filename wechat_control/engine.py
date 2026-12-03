@@ -9,15 +9,20 @@ Combines:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+from collections import deque
 import os
+import pwd
 import random
 import re
 import shutil
 import socket
 import subprocess
 import urllib.parse
+import uuid
+import wave
 import tempfile
 import threading
 import time
@@ -29,6 +34,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from .agent_dispatcher import WeChatAgentDispatcher
 from .app_use_studio import AppUseStudio
 from .workflow_agent import WorkflowAuthorDebugger, WorkflowSpecLinter
+from .workflow_market import WorkflowPluginMarket
 from .article_exporter import WeChatArticleExporter
 from .auth_gate import StudioAuthGate, StudioPluginUnauthorizedError
 from .benchmark_suite import WeChatRPABenchmarkSuite
@@ -54,8 +60,12 @@ from .sales_crm_hub import WeChatSalesCRMHub
 from .soul_memory_profiler import SoulMemoryProfiler
 from .supervisor_eval import SupervisorEvalEngine, is_blocked_outbound_directive
 from .tenant_profile import (
+    BUSINESS_SURVEY_REQUIRED_FIELDS,
+    BUSINESS_SURVEY_SCHEMA,
     DEFAULT_INDUSTRY_PACK,
     TenantProfileStore,
+    _normalize_business_survey,
+    compute_business_survey_completion,
     list_sales_packs,
     load_sales_pack,
 )
@@ -68,6 +78,7 @@ from .safety import (
     HumanJitter,
     OutgoingMessageRegistry,
     ReadbackVerifier,
+    is_system_account,
     normalize_chat_name,
 )
 
@@ -127,6 +138,15 @@ def _is_bogus_ocr_target(name: Any) -> bool:
     if raw.startswith(("把 ", "用 ", "给 ", "有具体", "长按鼠标", "哟，", "©", "@*")):
         return True
     return False
+
+
+def _is_allowlist_display_match(title: str, target: str) -> bool:
+    """UI badge only (window list): never reuse this loose match for writes."""
+    a = normalize_chat_name(title).casefold()
+    b = normalize_chat_name(target).casefold()
+    if not a or not b:
+        return False
+    return b in a or a in b
 
 
 def _resolve_default_binary_path(bundle_res: Path = _BUNDLE_RES) -> Path:
@@ -329,6 +349,96 @@ DEFAULT_HOSTING_STATE = DEFAULT_ROOT / "logs" / "hosting_state.json"
 from .hosting_manager import HostingManager  # noqa: F401  (re-export)
 
 
+class WritePlaneFusedError(PermissionError):
+    """Raised when accountGuard has fused automatic writes after an account switch."""
+
+
+class WritePlaneLease:
+    """Process-local write lease: serializes RPA writes, cools down after each
+    write so UI readers cannot screenshot half-typed state, and records self-echo
+    fingerprints so a just-sent message is not mistaken for a new peer message.
+    """
+
+    SELF_ECHO_TTL_SECONDS = 30.0
+
+    def __init__(
+        self,
+        *,
+        cooldown_seconds: float = 0.5,
+        now_fn: Any = None,
+    ) -> None:
+        self.cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self._now = now_fn or time.monotonic
+        self._cond = threading.Condition()
+        self._holder: Optional[str] = None
+        self._cooldown_until = 0.0
+        self._fused_until = 0.0
+        self._self_echoes: deque = deque(maxlen=256)
+
+    @property
+    def is_fused(self) -> bool:
+        with self._cond:
+            return self._fused_until > self._now()
+
+    def fuse(self, *, seconds: float = 5.0, account: str = "") -> None:
+        """accountGuard: fail-closed automatic writes for `seconds` after account switch."""
+        with self._cond:
+            self._fused_until = max(self._fused_until, self._now() + max(0.0, float(seconds)))
+            self._cond.notify_all()
+
+    def acquire(self, *, timeout: float = 30.0) -> str:
+        deadline = self._now() + max(0.0, float(timeout))
+        with self._cond:
+            if self._fused_until > self._now():
+                raise WritePlaneFusedError("Automatic writes fused by accountGuard.")
+            while self._holder is not None:
+                remaining = deadline - self._now()
+                if remaining <= 0:
+                    raise TimeoutError("Write plane lease is held by another operation.")
+                self._cond.wait(remaining)
+            remaining = self._cooldown_until - self._now()
+            if remaining > 0:
+                self._cond.wait(remaining)
+            if self._fused_until > self._now():
+                raise WritePlaneFusedError("Automatic writes fused by accountGuard.")
+            token = uuid.uuid4().hex
+            self._holder = token
+            return token
+
+    def release(
+        self,
+        token: Optional[str],
+        *,
+        target: str = "",
+        text: str = "",
+        record_echo: bool = False,
+        apply_cooldown: bool = True,
+    ) -> bool:
+        with self._cond:
+            if token is None or token != self._holder:
+                return False
+            self._holder = None
+            if apply_cooldown:
+                self._cooldown_until = self._now() + self.cooldown_seconds
+            if record_echo:
+                self._self_echoes.append(
+                    (OutgoingMessageRegistry.fingerprint(target, text), self._now())
+                )
+            self._cond.notify_all()
+            return True
+
+    def is_self_echo(self, target: str, text: str) -> bool:
+        fp = OutgoingMessageRegistry.fingerprint(target, text)
+        cutoff = self._now() - self.SELF_ECHO_TTL_SECONDS
+        with self._cond:
+            return any(f == fp and ts >= cutoff for f, ts in self._self_echoes)
+
+    @property
+    def active(self) -> bool:
+        with self._cond:
+            return self._holder is not None
+
+
 class WeChatControlEngine:
     """Orchestrates AX tree inspection, Vision OCR fallback, safe sending, and archive import."""
 
@@ -370,6 +480,7 @@ class WeChatControlEngine:
         self.bindings = ContactBindingStore(resolved_bindings)
         self.profiler = ContactStyleProfiler()
         self.dedup = OutgoingMessageRegistry(dedup_window_seconds=dedup_window_seconds)
+        self.write_lease = WritePlaneLease(cooldown_seconds=0.5)
         self.allowlist = GroupAllowlistGuard(allowed_groups)
         self._runtime_allowlist_targets: set[str] = set()
         self.jitter = jitter or HumanJitter()
@@ -570,6 +681,12 @@ class WeChatControlEngine:
             self,
             store_path=resolved_auth.parent / "app_use_workflows.json",
         )
+        self.workflow_market = WorkflowPluginMarket(
+            data_dir=resolved_auth.parent,
+            app_use=self.app_use,
+            repo_root=Path(__file__).resolve().parent.parent,
+        )
+        self.app_use.workflow_market = self.workflow_market
         self.workflow_agent = WorkflowAuthorDebugger(
             self,
             sessions_path=resolved_auth.parent / "workflow_agent_sessions.json",
@@ -625,6 +742,7 @@ class WeChatControlEngine:
         "paste-and-verify",
         "send-sticker",
         "paste-image",
+        "paste-audio",
         "press-key",
         "join-tencent-meeting",
         "voice-call",
@@ -800,7 +918,7 @@ class WeChatControlEngine:
             pass
         return data
 
-    def _run_native(self, args: List[str], timeout: float = 20.0) -> Dict[str, Any]:
+    def _run_native(self, args: List[str], timeout: float = 20.0, *, stdin: Optional[str] = None) -> Dict[str, Any]:
         if not self.binary_path.exists():
             return {
                 "ok": False,
@@ -857,6 +975,7 @@ class WeChatControlEngine:
             "paste-and-verify",
             "send-sticker",
             "paste-image",
+            "paste-audio",
             "join-tencent-meeting",
             "voice-call",
         ) and not is_dry_run and not is_voice_status
@@ -872,10 +991,57 @@ class WeChatControlEngine:
                 rpa_x = None
                 rpa_y = None
 
+        # Resident JSONL daemon hot path for read-only native queries (zero spawn overhead).
+        daemon_ro_cmds = ("status", "dhash-windows", "hid-idle", "list-app-windows")
+        daemon_ocr_ro = (
+            cmd_name == "capture-ocr"
+            and "--no-activate" in effective_args
+            and "--out" not in effective_args
+        )
+        if (
+            stdin is None
+            and not is_interactive
+            and os.environ.get("WECHAT_NATIVE_DAEMON", "1").strip().lower() not in ("0", "off", "false", "no")
+            and (cmd_name in daemon_ro_cmds or daemon_ocr_ro)
+        ):
+            parsed_ok = True
+            daemon_opts: Dict[str, str] = {}
+            daemon_flags: List[str] = []
+            idx = 1
+            known_flags = {"no-activate", "with-dhash", "inline-colors", "with-chat-title"}
+            while idx < len(effective_args):
+                tok = str(effective_args[idx])
+                if not tok.startswith("--"):
+                    parsed_ok = False
+                    break
+                key = tok[2:]
+                if key in known_flags:
+                    daemon_flags.append(key)
+                    idx += 1
+                elif idx + 1 < len(effective_args) and not str(effective_args[idx + 1]).startswith("--"):
+                    daemon_opts[key] = str(effective_args[idx + 1])
+                    idx += 2
+                else:
+                    parsed_ok = False
+                    break
+            if parsed_ok:
+                try:
+                    from .read_plane import get_shared_daemon_client, read_plane_enabled
+                    if read_plane_enabled():
+                        daemon_data = get_shared_daemon_client(self.binary_path).request(
+                            cmd_name, daemon_opts, daemon_flags, timeout=timeout,
+                        )
+                        if isinstance(daemon_data, dict) and "ok" in daemon_data and daemon_data.get("error_code") != "unsupported_daemon_command":
+                            daemon_data.setdefault("returncode", 0 if daemon_data.get("ok") else 1)
+                            return self._enhance_lowres_ocr(effective_args, daemon_data, timeout=timeout)
+                except Exception:
+                    pass
+
         cmd = [str(self.binary_path)] + effective_args
         try:
             proc = subprocess.run(
                 cmd,
+                input=stdin,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -1298,13 +1464,25 @@ class WeChatControlEngine:
         target_window_id: Optional[int] = None,
         manual_trigger: bool = False,
         ignore_human_guard: bool = False,
+        force_retry: bool = False,
     ) -> Dict[str, Any]:
         """Safely execute or dry-run the WeChat send state machine.
 
         Defaults to `dry_run=True` and `silent_mode=True` so tests/exploratory calls never
         dispatch real Enter keystrokes without explicit confirmation (`confirm_send=True`).
+        `force_retry=True` is the explicit escape hatch for an `unconfirmed` native timeout.
         """
         will_send = bool((not dry_run) and confirm_send and not silent_mode)
+        if getattr(self.write_lease, "is_fused", False):
+            res = {
+                "ok": False,
+                "status": "blocked_account_guard",
+                "retryable": True,
+                "target": (target or "").strip(),
+                "error": "Automatic sends fused: active WeChat account changed; retry after the guard window.",
+            }
+            self.audit.log("send_text", "blocked_account_guard", res)
+            return res
         self._require("send_text_live" if will_send else "send_text_dry_run")
         if expected_window_id is not None:
             protocol = self._run_native(["status"], timeout=4).get("reviewedSendProtocol")
@@ -1335,6 +1513,16 @@ class WeChatControlEngine:
             self.audit.log("send_text", "blocked_internal_hashtag_directive", res)
             return res
 
+        if is_system_account(clean_target):
+            res = {
+                "ok": False,
+                "status": "blocked_system_account",
+                "target": clean_target,
+                "error": "WeChat system/service accounts (gh_*, 微信团队, 服务通知, 订阅号消息) cannot receive RPA writes.",
+            }
+            self.audit.log("send_text", "blocked_system_account", res)
+            return res
+
         if allowed_groups is not None:
             guard = GroupAllowlistGuard(allowed_groups)
         elif self.allowlist.enabled:
@@ -1354,18 +1542,31 @@ class WeChatControlEngine:
             return res
 
         allowed_dedup, fp, elapsed = self.dedup.check_and_record(clean_target, text, record_now=True)
-        if not allowed_dedup:
+        unconfirmed_hold = self.dedup.is_unconfirmed(clean_target, text)
+        if not allowed_dedup and not force_retry:
+            status = "blocked_unconfirmed" if unconfirmed_hold else "blocked_duplicate"
             res = {
                 "ok": False,
-                "status": "blocked_duplicate",
+                "status": status,
+                "retryable": False,
                 "target": clean_target,
                 "fingerprint": fp,
                 "secondsSinceLast": elapsed,
                 "dedupWindowSeconds": self.dedup.dedup_window_seconds,
-                "error": f"Duplicate message to {clean_target!r} blocked inside {self.dedup.dedup_window_seconds}s window.",
+                "error": (
+                    f"Previous send to {clean_target!r} is unconfirmed; retry only with force_retry=True."
+                    if unconfirmed_hold
+                    else f"Duplicate message to {clean_target!r} blocked inside {self.dedup.dedup_window_seconds}s window."
+                ),
             }
-            self.audit.log("send_text", "blocked_duplicate", res)
+            self.audit.log("send_text", status, res)
             return res
+        if not allowed_dedup and force_retry:
+            self.dedup.rollback(fp)
+            self.audit.log("send_text", "forced_retry", {
+                "target": clean_target, "fingerprint": fp,
+                "previouslyUnconfirmed": unconfirmed_hold,
+            })
 
         if apply_jitter and not dry_run:
             self.jitter.sleep_before_action()
@@ -1419,6 +1620,29 @@ class WeChatControlEngine:
                 self.audit.log("send_text", "paused_human_active", res)
                 return res
 
+        if will_send and hasattr(self, "antiban"):
+            antiban_ok, antiban_reason = self.antiban.check_can_send(clean_target)
+            if not antiban_ok:
+                if manual_trigger or is_test_contact:
+                    # Human-triggered sends and test contacts are audited, not blocked.
+                    self.audit.log("send_text", "antiban_audit_only", {
+                        "target": clean_target, "reason": antiban_reason,
+                        "manualTrigger": manual_trigger, "testContact": is_test_contact,
+                    })
+                else:
+                    self.dedup.rollback(fp)
+                    res = {
+                        "ok": False,
+                        "status": "blocked_antiban",
+                        "retryable": False,
+                        "target": clean_target,
+                        "antiban": self.antiban.status(),
+                        "reason": antiban_reason,
+                        "error": f"Anti-ban quota blocked automatic send to {clean_target!r}: {antiban_reason}.",
+                    }
+                    self.audit.log("send_text", "blocked_antiban", res)
+                    return res
+
         bypass_ctx = (
             self.bypass_human_guard(True)
             if ((not dry_run) and (manual_trigger or ignore_human_guard))
@@ -1469,14 +1693,39 @@ class WeChatControlEngine:
             else:
                 native_args.append("--silent")
 
-            native_res = self._run_native(native_args, timeout=25.0)
-        status_label = "sent" if (native_res.get("ok") and native_res.get("sent")) else (
-            "silent_verified" if native_res.get("ok") else native_res.get("error_code", "native_error")
+            native_res: Dict[str, Any] = {}
+            lease_token: Optional[str] = None
+            try:
+                lease_token = self.write_lease.acquire()
+                native_res = self._run_native(native_args, timeout=25.0)
+            finally:
+                if lease_token is not None:
+                    self.write_lease.release(
+                        lease_token,
+                        target=clean_target,
+                        text=text,
+                        record_echo=bool(native_res.get("ok") and native_res.get("sent")),
+                        apply_cooldown=True,
+                    )
+        native_error_code = str(native_res.get("error_code") or "")
+        unconfirmed = bool(
+            will_send and not native_res.get("ok") and native_error_code in {
+                "native_timeout", "empty_native_output", "unknown_send_state",
+            }
         )
+        status_label = "sent" if (native_res.get("ok") and native_res.get("sent")) else (
+            "silent_verified" if native_res.get("ok") else native_error_code or "native_error"
+        )
+        if unconfirmed:
+            status_label = "unconfirmed"
         send_succeeded = bool(native_res.get("ok")) and ((not will_send) or bool(native_res.get("sent")))
         if not send_succeeded:
-            # 打断、未发成功或校验失败时释放 120s 防重锁，确保下轮巡检可立刻恢复重发
-            self.dedup.rollback(fp)
+            if unconfirmed and not force_retry:
+                # Submission may already have happened: keep a 300s independent hold.
+                self.dedup.mark_unconfirmed(clean_target, text)
+            else:
+                # Interrupted before submit / verified failure: release the dedup lock.
+                self.dedup.rollback(fp)
 
         post_send_snapshot: Optional[str] = None
         if expected_window_id is None and will_send and native_res.get("ok") and native_res.get("sent"):
@@ -1511,6 +1760,17 @@ class WeChatControlEngine:
                 result["humanGuard"] = native_res["humanGuard"]
             elif hasattr(self, "human_guard"):
                 result["humanGuard"] = self.human_guard.check_can_operate()
+        if unconfirmed:
+            result["status"] = "unconfirmed"
+            result["retryable"] = bool(force_retry)
+            result["forceRetry"] = bool(force_retry)
+            result["dedupTtlSeconds"] = self.dedup.UNCONFIRMED_TTL_SECONDS
+            result["error"] = (
+                "Send state is unknown after native timeout; dedup key held for 300s. "
+                "Retry only after explicit force_retry=True."
+            )
+        elif send_succeeded and will_send and hasattr(self, "antiban"):
+            self.antiban.record_sent(clean_target)
         if post_send_snapshot:
             result["postSendSnapshot"] = post_send_snapshot
         audit_payload = result if expected_window_id is None else {"fingerprint": fp, "stage": "workbench"}
@@ -1524,8 +1784,8 @@ class WeChatControlEngine:
         tab: str = "favorites",
         slot: int = 0,
         emoji_code: str = "",
-        dry_run: bool = False,
-        confirm_send: bool = True,
+        dry_run: bool = True,
+        confirm_send: bool = False,
         skip_navigation: bool = False,
         target_window_id: Optional[int] = None,
         manual_trigger: bool = False,
@@ -1635,6 +1895,115 @@ class WeChatControlEngine:
             res["blockedByHumanGuard"] = True
         self.audit.log("send_sticker", res["status"], res)
         return res
+
+    def send_voice_attachment(
+        self,
+        target: str,
+        text: str,
+        *,
+        tone: str = "natural",
+        dry_run: bool = True,
+        confirm_send: bool = False,
+    ) -> Dict[str, Any]:
+        """Render the approved draft with Doubao and send it as an M4A attachment."""
+        will_send = not dry_run and confirm_send
+        self._require("send_text_live" if will_send else "send_text_dry_run")
+        clean_target = str(target or "").strip()
+        draft = str(text or "").strip()
+        from .humanizer_affect import OFFICIAL_WECHAT_EMOJIS
+
+        spoken = re.sub(
+            r"\[([^\[\]\s:：]{1,6})\]",
+            lambda tag: "" if tag[1] in OFFICIAL_WECHAT_EMOJIS else tag[0],
+            draft,
+        ).strip()
+        if not clean_target or not spoken or len(draft) > 200 or is_blocked_outbound_directive(draft):
+            return {"ok": False, "status": "invalid_voice_draft", "error": "请选择会话并填写 200 字以内的可朗读草稿。"}
+        guard = self.allowlist
+        if guard.enabled:
+            guard = GroupAllowlistGuard(list(guard.list_allowed()) + self.bindings.bound_targets())
+        if not guard.is_allowed(clean_target):
+            return {"ok": False, "status": "blocked_whitelist", "error": "该会话不在允许发送的范围内。"}
+
+        key = (os.environ.get("DOUBAO_VOICE_API_KEY") or os.environ.get("BOT_STUDIO_VOICE_API_KEY") or "").strip()
+        if not key:
+            try:
+                key_path = os.environ.get("BOT_STUDIO_VOICE_API_KEY_FILE")
+                key = (Path(key_path).expanduser() if key_path else
+                       Path.home() / "Library/Application Support/openbot/seeduplex-voice.key").read_text(encoding="utf-8").strip()
+            except OSError:
+                key = ""
+        if not key:
+            return {"ok": False, "status": "doubao_voice_not_configured", "error": "当前 Mac 未配置豆包实时语音 Key。"}
+        if self._run_native(["status"], timeout=4).get("audioAttachmentProtocol") != 1:
+            return {"ok": False, "status": "unsupported_audio_driver", "error": "请使用已构建的新版 WeChatBot 客户端合成语音。"}
+        presets = {
+            "natural": ("像熟人自然地说话，短句之间稍作停顿。", 0),
+            "playful": ("语气轻松、明快，接梗时带一点笑意。", 9),
+            "empathetic": ("语气温和、诚恳，放慢一点，停顿柔和。", -12),
+            "professional": ("平稳清晰，关键数字和事实读得明确。", -4),
+        }
+        selected_tone = tone if tone in presets else "natural"
+        style, speed = presets[selected_tone]
+        voice = os.environ.get("WECHATBOT_DOUBAO_VOICE_ID", "").strip() or "zh_female_xiaohe_jupiter_bigtts"
+
+        with tempfile.TemporaryDirectory(prefix="wechat-voice-") as folder:
+            pcm = Path(folder) / "speech.pcm"
+            source = Path(folder) / "speech.wav"
+            audio = Path(folder) / f"voice-{uuid.uuid4().hex[:8]}.m4a"
+            generated = self._run_native(["synthesize-voice", "--out", str(pcm)], timeout=36, stdin=json.dumps({
+                "key": key, "voice": voice, "text": spoken, "style": style + "逐字朗读草稿。", "speed": speed,
+            }, ensure_ascii=False))
+            if not generated.get("ok"):
+                return {
+                    "ok": False, "status": generated.get("error_code", "voice_synthesis_failed"),
+                    "error": generated.get("error", "豆包未能生成语音。"),
+                    **{k: generated[k] for k in ("upstreamStatus", "upstreamLogId") if k in generated},
+                }
+            try:
+                with wave.open(str(source), "wb") as wav:
+                    wav.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                    wav.writeframes(pcm.read_bytes())
+                subprocess.run(["/usr/bin/afconvert", "-f", "m4af", "-d", "aac ", "-b", "48000",
+                                str(source), str(audio)], capture_output=True, check=True, timeout=10)
+                audio_bytes = audio.read_bytes()
+                if not 0 < len(audio_bytes) <= 1_500_000:
+                    raise ValueError("Unexpected audio file size")
+            except (OSError, subprocess.SubprocessError, ValueError, wave.Error):
+                return {"ok": False, "status": "voice_encode_failed", "error": "Mac 未能将豆包音频转换为 M4A。"}
+
+            if not will_send:
+                return {"ok": True, "status": "dry_run_ok", "target": clean_target, "sent": False,
+                        "mediaType": "audio_attachment", "provider": "doubao", "tone": selected_tone,
+                        "audioBase64": base64.b64encode(audio_bytes).decode("ascii")}
+
+            allowed, fingerprint, _ = self.dedup.check_and_record(clean_target, f"[语音附件:{selected_tone}] {spoken}")
+            if not allowed:
+                return {"ok": False, "status": "duplicate_voice_draft", "error": "刚处理过同一份语音，请先在微信里核对。"}
+            result = {"ok": False, "status": "target_navigation_failed", "target": clean_target,
+                      "sent": False, "mediaType": "audio_attachment"}
+            # The operator confirmed this action in the console. The native driver
+            # still verifies the selected chat, compose field and attachment.
+            with self.bypass_human_guard(True):
+                nav = self.inspector.select_session(clean_target)
+                if nav.get("ok"):
+                    matched = str(nav.get("matchedTitle") or "").strip()
+                    if normalize_chat_name(matched) == normalize_chat_name(clean_target):
+                        native = self._run_native([
+                            "paste-audio", "--audio", str(audio), "--chat-title", matched,
+                        ], timeout=15)
+                        sent = bool(native.get("ok") and native.get("sent"))
+                        result.update(ok=sent, sent=sent, status="sent" if sent else native.get("error_code", "native_error"),
+                                      error=native.get("error"))
+                    else:
+                        result["error"] = "微信显示的会话名与所选会话不一致。"
+                else:
+                    result["error"] = nav.get("error") or "没有找到要发送的微信会话。"
+            if result["status"] in {"target_navigation_failed", "audio_input_unavailable", "audio_draft_present",
+                                    "audio_target_changed", "ax_permission_denied", "invalid_audio", "clipboard_write_failed"}:
+                self.dedup.rollback(fingerprint)
+            self.audit.log("send_voice_attachment", result["status"], result)
+            return result
 
     def send_image(
         self,
@@ -1813,6 +2182,22 @@ class WeChatControlEngine:
         )
         return {**send_res, "annotation": ann_res}
 
+    @staticmethod
+    def _resolve_user_app_path(rel_path: str) -> Path:
+        """Resolve an app path under ~/Applications, falling back to real UID home."""
+        candidates = [Path.home() / "Applications" / rel_path]
+        try:
+            pw_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            pw_cand = pw_home / "Applications" / rel_path
+            if pw_cand not in candidates:
+                candidates.append(pw_cand)
+        except Exception:
+            pass
+        for cand in candidates:
+            if cand.exists():
+                return cand
+        return candidates[0]
+
     def _start_botstudio_meeting_daemon(
         self,
         *,
@@ -1824,7 +2209,7 @@ class WeChatControlEngine:
         import os
         import subprocess
 
-        bot_studio_bin = Path("/Users/mac/Applications/Bot Studio.app/Contents/MacOS/Bot Studio")
+        bot_studio_bin = self._resolve_user_app_path("Bot Studio.app/Contents/MacOS/Bot Studio")
         if not bot_studio_bin.is_file():
             return {"ok": False, "status": "botstudio_not_installed"}
 
@@ -2003,7 +2388,7 @@ class WeChatControlEngine:
         import signal
         import subprocess
 
-        bot_studio_bin = Path("/Users/mac/Applications/Bot Studio.app/Contents/MacOS/Bot Studio")
+        bot_studio_bin = self._resolve_user_app_path("Bot Studio.app/Contents/MacOS/Bot Studio")
         if not bot_studio_bin.is_file():
             return {"ok": False, "status": "botstudio_not_installed"}
 
@@ -2641,7 +3026,7 @@ class WeChatControlEngine:
         clean_mode = (mode or "verify").strip().lower()
         app_candidates = [
             self.plugin_root / "dist" / "WeChat Bot.app",
-            Path("/Users/mac/Applications/WeChat Bot.app"),
+            self._resolve_user_app_path("WeChat Bot.app"),
         ]
         app_bundle = next((p for p in app_candidates if p.is_dir()), None)
         exe = (app_bundle / "Contents" / "MacOS" / "wechat-studio-app") if app_bundle else None
@@ -3057,6 +3442,8 @@ class WeChatControlEngine:
             pass
         if sender_name:
             memory_context["groupSpeaker"] = sender_name
+        if (binding or {}).get("role") == "group":
+            memory_context["isGroupChat"] = True
 
         with self._workos_lock:
             eff_speed = str(speed_mode or self._workos_state.get("speedMode") or "fast").strip().lower()
@@ -4121,10 +4508,18 @@ class WeChatControlEngine:
         before = self.llm_gateway_status()
         if before.get("reachable"):
             return {"ok": True, "alreadyUp": True, "gateway": before}
-        app_dir = Path.home() / "Applications" / "magpie.app"
+        candidate_apps = [Path.home() / "Applications" / "magpie.app"]
+        try:
+            pw_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            pw_app = pw_home / "Applications" / "magpie.app"
+            if pw_app not in candidate_apps:
+                candidate_apps.append(pw_app)
+        except Exception:
+            pass
         system_dir = Path("/Applications/magpie.app")
-        if not app_dir.exists() and not system_dir.exists():
-            return {"ok": False, "error": "MAGPIE_APP_NOT_FOUND", "searched": [str(app_dir), str(system_dir)]}
+        candidate_apps.append(system_dir)
+        if not any(p.exists() for p in candidate_apps):
+            return {"ok": False, "error": "MAGPIE_APP_NOT_FOUND", "searched": [str(p) for p in candidate_apps]}
         try:
             res = subprocess.run(["/usr/bin/open", "-a", "magpie"], capture_output=True, timeout=10.0)
             if res.returncode != 0:
@@ -5241,7 +5636,7 @@ class WeChatControlEngine:
         launch_standalone: bool = False,
         launch_bot_studio: bool = False,
     ) -> Dict[str, Any]:
-        """Install standalone WeChat Bot.app to /Users/mac/Applications and register in Bot Studio."""
+        """Install standalone WeChat Bot.app to ~/Applications and register in Bot Studio."""
         self._require("status")
         res = self.botstudio_bridge.install_to_host(
             launch_standalone=launch_standalone,
@@ -5719,7 +6114,7 @@ class WeChatControlEngine:
             item["isAllowlistedTarget"] = bool(
                 not is_main
                 and title
-                and any(_matches_target(title, t) for t in allowed_targets)
+                and any(_is_allowlist_display_match(title, t) for t in allowed_targets)
             )
             enriched_windows.append(item)
         res["windows"] = enriched_windows
@@ -6560,8 +6955,10 @@ class WeChatControlEngine:
         auto_patch_workflow: bool = False,
         heal_agent_id: str = "",
         dispatch_mode: str = "auto",
+        execution_mode: str = "",
     ) -> Dict[str, Any]:
-        will_live = (not dry_run) and bool(confirm_run)
+        eff_em = str(execution_mode or "").strip().lower()
+        will_live = (not dry_run) and (eff_em != "shadow") and bool(confirm_run)
         self._require("send_text_live" if will_live else "send_text_dry_run")
         res = self.app_use.run_workflow(
             workflow_id=workflow_id,
@@ -6574,6 +6971,7 @@ class WeChatControlEngine:
             auto_patch_workflow=auto_patch_workflow,
             heal_agent_id=heal_agent_id,
             dispatch_mode=dispatch_mode,
+            execution_mode=execution_mode,
         )
         self.audit.log(
             "app_use_run_workflow",
@@ -6983,6 +7381,156 @@ class WeChatControlEngine:
         return res
 
     # ------------------------------------------------------------------
+    # Open Workflow Plugin Market (v3.3)
+    # ------------------------------------------------------------------
+
+    def market_list_catalog(
+        self,
+        *,
+        category: Optional[str] = None,
+        trust_tier: Optional[str] = None,
+        include_installed: bool = True,
+    ) -> Dict[str, Any]:
+        self._require("status")
+        return self.workflow_market.list_catalog(
+            category=category,
+            trust_tier=trust_tier,
+            include_installed=include_installed,
+        )
+
+    def market_list_installed(self) -> Dict[str, Any]:
+        self._require("status")
+        return self.workflow_market.list_installed()
+
+    def market_list_sources(self) -> Dict[str, Any]:
+        self._require("status")
+        return self.workflow_market.list_sources()
+
+    def market_add_source(
+        self,
+        url: str,
+        *,
+        name: str = "",
+        source_id: str = "",
+        trust_tier: str = "community",
+    ) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.add_source(
+            url,
+            name=name,
+            source_id=source_id,
+            trust_tier=trust_tier,
+        )
+        self.audit.log("market_add_source", "ok" if res.get("ok") else "warn", {"url": url, "trustTier": trust_tier})
+        return res
+
+    def market_remove_source(self, source_id: str) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.remove_source(source_id)
+        self.audit.log("market_remove_source", "ok" if res.get("ok") else "warn", {"sourceId": source_id})
+        return res
+
+    def market_validate_plugin(
+        self,
+        *,
+        zip_path: Optional[str] = None,
+        zip_base64: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        self._require("status")
+        return self.workflow_market.validate_plugin_zip(
+            zip_path=zip_path,
+            zip_base64=zip_base64,
+        )
+
+    def market_install_plugin(
+        self,
+        *,
+        plugin_id: Optional[str] = None,
+        source_id: Optional[str] = None,
+        url: Optional[str] = None,
+        zip_path: Optional[str] = None,
+        zip_base64: Optional[str] = None,
+        filename: Optional[str] = None,
+        approve_permissions: bool = False,
+        grant_permissions: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.install_plugin(
+            plugin_id=plugin_id,
+            source_id=source_id,
+            url=url,
+            zip_path=zip_path,
+            zip_base64=zip_base64,
+            filename=filename,
+            approve_permissions=approve_permissions,
+            grant_permissions=grant_permissions,
+        )
+        self.audit.log(
+            "market_install_plugin",
+            "ok" if res.get("ok") else "warn",
+            {
+                "pluginId": plugin_id or (res.get("manifest") or {}).get("id"),
+                "errorCode": res.get("error_code"),
+                "approved": bool(approve_permissions),
+            },
+        )
+        return res
+
+    def market_toggle_plugin(self, plugin_id: str, enabled: bool) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.toggle_plugin(plugin_id, enabled)
+        self.audit.log("market_toggle_plugin", "ok" if res.get("ok") else "warn", {"pluginId": plugin_id, "enabled": bool(enabled)})
+        return res
+
+    def market_uninstall_plugin(self, plugin_id: str) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.uninstall_plugin(plugin_id)
+        self.audit.log("market_uninstall_plugin", "ok" if res.get("ok") else "warn", {"pluginId": plugin_id})
+        return res
+
+    def market_package_plugin(
+        self,
+        *,
+        plugin_id: str,
+        name: str,
+        version: str = "1.0.0",
+        description: str = "",
+        author: str = "",
+        category: str = "custom-workflow",
+        trust_tier: str = "community",
+        tags: Optional[List[str]] = None,
+        workflow_ids: Optional[List[str]] = None,
+        workflows: Optional[List[Dict[str, Any]]] = None,
+        homepage: str = "",
+        repository: str = "",
+        output_dir: Optional[str] = None,
+        publish_to_registry_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        self._require("status")
+        res = self.workflow_market.package_workflows_as_plugin(
+            plugin_id=plugin_id,
+            name=name,
+            version=version,
+            description=description,
+            author=author,
+            category=category,
+            trust_tier=trust_tier,
+            tags=tags,
+            workflow_ids=workflow_ids,
+            workflows=workflows,
+            homepage=homepage,
+            repository=repository,
+            output_dir=output_dir,
+            publish_to_registry_path=publish_to_registry_path,
+        )
+        self.audit.log(
+            "market_package_plugin",
+            "ok" if res.get("ok") else "warn",
+            {"pluginId": plugin_id, "version": version, "zipPath": res.get("zipPath")},
+        )
+        return res
+
+    # ------------------------------------------------------------------
     # Zero-FDE Onboarding, Self-Training, Test Sandbox & Quality Loop (v3)
     # ------------------------------------------------------------------
 
@@ -7108,6 +7656,262 @@ class WeChatControlEngine:
             "isCustomerMode": self.tenant.is_customer_mode(),
             "salesPackApplied": pack_applied,
             "testContacts": self.supervisor_eval.list_test_contacts(),
+        }
+
+    def get_business_survey(self) -> Dict[str, Any]:
+        """Return persisted business survey, schema options, completion metrics, and tenant profile."""
+        profile = self.tenant.get_profile()
+        survey = _normalize_business_survey(
+            profile.get("businessSurvey") if isinstance(profile.get("businessSurvey"), dict) else {},
+            profile,
+        )
+        return {
+            "ok": True,
+            "survey": survey,
+            "schema": BUSINESS_SURVEY_SCHEMA,
+            "completion": compute_business_survey_completion(profile),
+            "profile": profile,
+        }
+
+    def _upsert_survey_knowledge_entry(
+        self,
+        *,
+        title: str,
+        body: str,
+        kind: str,
+        keywords: Iterable[str],
+        existing_by_title: Dict[str, Dict[str, Any]],
+    ) -> Optional[str]:
+        clean_title = str(title or "").strip()
+        clean_body = str(body or "").strip()
+        if not clean_title or not clean_body:
+            return None
+        existing = existing_by_title.get(clean_title)
+        try:
+            if existing and existing.get("id"):
+                saved = self.knowledge.save_entry(
+                    title=clean_title,
+                    body=clean_body,
+                    kind=kind,
+                    library="shared",
+                    keywords=keywords,
+                    source="business-survey",
+                    external=True,
+                    status="published",
+                    entry_id=str(existing["id"]),
+                    expected_revision=int(existing.get("revision") or 0),
+                )
+            else:
+                saved = self.knowledge.save_entry(
+                    title=clean_title,
+                    body=clean_body,
+                    kind=kind,
+                    library="shared",
+                    keywords=keywords,
+                    source="business-survey",
+                    external=True,
+                    status="published",
+                )
+            entry_obj = saved.get("entry") if isinstance(saved, dict) else None
+            if isinstance(entry_obj, dict):
+                existing_by_title[clean_title] = entry_obj
+                return str(entry_obj.get("id") or "")
+        except Exception:
+            return None
+        return None
+
+    def submit_business_survey(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Validate, persist, and fan-out sync structured business questionnaire data."""
+        raw_payload = dict(payload or {}) if isinstance(payload, dict) else {}
+        cur_profile = self.tenant.get_profile()
+        normalized = _normalize_business_survey(raw_payload, cur_profile)
+
+        missing: List[Dict[str, str]] = []
+        for req_key, req_label in BUSINESS_SURVEY_REQUIRED_FIELDS:
+            if not str(normalized.get(req_key) or "").strip():
+                missing.append({"key": req_key, "label": req_label})
+        if missing:
+            missing_labels = "、".join(m["label"] for m in missing)
+            return {
+                "ok": False,
+                "error_code": "missing_required_fields",
+                "missingFields": missing,
+                "error": f"请先填写必填项：{missing_labels}",
+            }
+
+        biz_name = normalized["businessName"]
+        owner_name = normalized["ownerName"]
+        industry_cat = normalized["industryCategory"]
+        product_summary = normalized["productSummary"]
+        reply_tone = normalized["replyTone"]
+
+        if not normalized["greetingTemplate"]:
+            normalized["greetingTemplate"] = (
+                f"你好呀，我是{biz_name}的{owner_name}，很高兴认识你，有什么需求随时发我～"
+            )
+
+        lead_channels = list(normalized.get("leadChannels") or [])
+        if not normalized["defaultRemarkPrefix"] and lead_channels:
+            channel_remark_map = {
+                str(opt.get("value") or ""): str(opt.get("remark") or "")
+                for opt in BUSINESS_SURVEY_SCHEMA.get("leadChannelOptions") or []
+                if isinstance(opt, dict)
+            }
+            for ch in lead_channels:
+                cand_rem = channel_remark_map.get(ch, "")
+                if cand_rem:
+                    normalized["defaultRemarkPrefix"] = cand_rem
+                    break
+
+        normalized["surveyCompletedAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        normalized["surveyVersion"] = 1
+
+        industry_pack = str(
+            raw_payload.get("industryPack")
+            or raw_payload.get("industry_pack")
+            or cur_profile.get("industryPack")
+            or DEFAULT_INDUSTRY_PACK
+        ).strip() or DEFAULT_INDUSTRY_PACK
+
+        # Ensure L1 sales pack is seeded once on initial onboarding without clobbering user entries
+        existing_kb_all = self.knowledge.list_entries(include_drafts=True, limit=1000)
+        apply_pack = (not bool(cur_profile.get("onboardingCompleted"))) or int(existing_kb_all.get("count") or 0) == 0
+
+        onb_res = self.setup_tenant_onboarding(
+            owner_name=owner_name,
+            business_name=biz_name,
+            product_summary=product_summary,
+            industry_pack=industry_pack,
+            owner_aliases=normalized["ownerAliases"],
+            test_contacts=normalized["testContacts"],
+            apply_pack=apply_pack,
+            withdraw_legacy_seeds=True,
+        )
+        profile = self.tenant.update_profile(businessSurvey=normalized)
+        self.soul_profiler.set_tenant_context(tenant_mode="customer", owner_config=profile)
+
+        # Idempotent Knowledge Base upsert (fixed source="business-survey" + canonical titles)
+        kb_snapshot = self.knowledge.list_entries(include_drafts=True, limit=500)
+        existing_by_title: Dict[str, Dict[str, Any]] = {}
+        for item in kb_snapshot.get("entries") or []:
+            if not isinstance(item, dict):
+                continue
+            ttl = str(item.get("title") or "").strip()
+            if ttl and (str(item.get("source") or "") == "business-survey" or ttl not in existing_by_title):
+                existing_by_title[ttl] = item
+
+        synced_kb_ids: List[str] = []
+        target_cust_txt = "、".join(normalized["targetCustomers"]) or "暂未限定"
+        adv_txt = "、".join(normalized["coreAdvantages"]) or "注重服务品质与透明交付"
+        ch_txt = "、".join(lead_channels) or "微信直聊"
+        overview_body = (
+            f"企业 / 品牌：{biz_name}\n"
+            f"所属行业：{industry_cat}\n"
+            f"顾问称呼：{owner_name}"
+            + (f"（常用别名：{', '.join(normalized['ownerAliases'])}）" if normalized["ownerAliases"] else "")
+            + f"\n主营业务：{product_summary}\n"
+            f"目标客户：{target_cust_txt}\n"
+            f"核心卖点与保障：{adv_txt}\n"
+            f"主要获客渠道：{ch_txt}"
+            + (f"\n默认引流备注前缀：{normalized['defaultRemarkPrefix']}" if normalized["defaultRemarkPrefix"] else "")
+        )
+        eid = self._upsert_survey_knowledge_entry(
+            title=f"【业务档案】{biz_name} · 品牌与产品总览",
+            body=overview_body,
+            kind="knowledge",
+            keywords=[k for k in (biz_name, owner_name, industry_cat, "业务档案", "主营业务") if k],
+            existing_by_title=existing_by_title,
+        )
+        if eid:
+            synced_kb_ids.append(eid)
+
+        tone_body = (
+            f"推荐沟通风格：{reply_tone}\n"
+            f"自报家门打招呼参考话术：{normalized['greetingTemplate']}"
+        )
+        eid = self._upsert_survey_knowledge_entry(
+            title=f"【沟通风格与开场白】{biz_name}",
+            body=tone_body,
+            kind="script",
+            keywords=[k for k in (biz_name, owner_name, "沟通风格", "开场白", "打招呼") if k],
+            existing_by_title=existing_by_title,
+        )
+        if eid:
+            synced_kb_ids.append(eid)
+
+        if normalized["pricePolicy"] or normalized["priceRange"]:
+            price_body = (
+                (f"报价应对策略：{normalized['pricePolicy']}\n" if normalized["pricePolicy"] else "")
+                + (f"公开参考价格区间：{normalized['priceRange']}\n" if normalized["priceRange"] else "")
+                + "注意：未确认前不乱报底价，优先结合客户场景与需求匹配方案。"
+            )
+            eid = self._upsert_survey_knowledge_entry(
+                title=f"【报价策略与参考方案】{biz_name}",
+                body=price_body,
+                kind="knowledge",
+                keywords=[k for k in (biz_name, "报价", "价格", "优惠", "收费") if k],
+                existing_by_title=existing_by_title,
+            )
+            if eid:
+                synced_kb_ids.append(eid)
+
+        if normalized["commonFaqs"]:
+            faq_lines = [ln.strip() for ln in normalized["commonFaqs"].splitlines() if ln.strip()][:8]
+            for line in faq_lines:
+                q_part = line
+                a_part = line
+                if "|" in line:
+                    q_part, a_part = [p.strip() for p in line.split("|", 1)]
+                elif re.search(r"答[:：]", line):
+                    parts = re.split(r"\s*答[:：]\s*", line, maxsplit=1)
+                    q_part = re.sub(r"^问[:：]\s*", "", parts[0]).strip()
+                    a_part = parts[1].strip()
+                elif "？" in line or "?" in line:
+                    idx_q = line.find("？") if "？" in line else line.find("?")
+                    tail = line[idx_q + 1 :].strip()
+                    if tail:
+                        q_part = line[: idx_q + 1].strip()
+                        a_part = tail
+                q_clean = re.sub(r"^问[:：]\s*", "", q_part).strip()[:60] or "常见客户咨询"
+                faq_body = f"客户常问：{q_clean}\n推荐解答：{a_part or q_clean}"
+                eid = self._upsert_survey_knowledge_entry(
+                    title=f"【常见问答】{q_clean}",
+                    body=faq_body,
+                    kind="faq",
+                    keywords=[k for k in (biz_name, "常见问答", q_clean[:12]) if k],
+                    existing_by_title=existing_by_title,
+                )
+                if eid:
+                    synced_kb_ids.append(eid)
+
+        neg_count = self.supervisor_eval.upsert_survey_negative_constraints(normalized["forbiddenRules"])
+
+        tc_count = 0
+        for tc in normalized["testContacts"]:
+            clean_tc = str(tc or "").strip()
+            if clean_tc:
+                self.supervisor_eval.mark_test_contact(clean_tc, note="business-survey")
+                tc_count += 1
+
+        funnel_updates: Dict[str, Any] = {"wechatGreetingTemplate": normalized["greetingTemplate"]}
+        if normalized["defaultRemarkPrefix"]:
+            funnel_updates["wechatRemarkPrefix"] = normalized["defaultRemarkPrefix"]
+        funnel_res = self.douyin_funnel.update_config(funnel_updates)
+
+        completion = compute_business_survey_completion(profile)
+        return {
+            "ok": True,
+            "profile": profile,
+            "survey": profile.get("businessSurvey") or normalized,
+            "completion": completion,
+            "salesPackApplied": onb_res.get("salesPackApplied"),
+            "synced": {
+                "knowledgeEntries": len(synced_kb_ids),
+                "knowledgeEntryIds": synced_kb_ids,
+                "negativeConstraints": neg_count,
+                "testContacts": tc_count,
+                "funnelUpdated": bool(funnel_res.get("ok")),
+            },
         }
 
     def discover_training_corpus(

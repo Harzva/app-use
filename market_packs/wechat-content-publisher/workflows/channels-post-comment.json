@@ -1,0 +1,73 @@
+{
+  "id": "wf-wechat-channels-post-comment",
+  "version": 1,
+  "name": "视频号发表作品评论",
+  "goal": "在微信视频号创作者平台定位指定作品并撰写评论内容，支持前置文案自检与发表前人工确认。",
+  "summary": "视频号作品评论流程：评论文本合规校验 -> ego-browser 定位作品与评论框填写 -> 人工门禁确认。",
+  "targetApp": {
+    "bundleID": "com.egolite.browser",
+    "name": "微信视频号创作者平台",
+    "appPath": "/Applications/ego lite.app",
+    "category": "browser",
+    "categoryLabel": "浏览器与 Web 载体",
+    "isAgentApp": false,
+    "selfOrHost": false
+  },
+  "parameters": [
+    {
+      "name": "videoTitleKeyword",
+      "label": "目标作品标题关键词",
+      "defaultValue": "",
+      "required": true,
+      "description": "用于在动态管理/评论管理中匹配目标视频的标题关键词"
+    },
+    {
+      "name": "commentText",
+      "label": "评论内容",
+      "defaultValue": "",
+      "required": true,
+      "description": "面向观众的评论文本"
+    },
+    {
+      "name": "confirmLive",
+      "label": "确认发送 (true/false)",
+      "defaultValue": "false",
+      "required": false,
+      "description": "默认 false 仅定位作品并填入评论框后截图；设为 true 才提交评论"
+    }
+  ],
+  "preconditions": [
+    "已授权插件权限 ego_browser:channels.weixin.qq.com",
+    "创作者平台支持当前作品的评论或回复入口"
+  ],
+  "safetyGates": [
+    "shadow 模式仅做关键词与评论文本合规自检，不打开浏览器",
+    "confirmLive 默认为 false（prepublish 模式），只定位输入并截图，不提交发送",
+    "如平台当前页面不支持作者顶层评论或弹出安全验证，诚实回报并 handOff"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "action": "plugin_runner",
+      "title": "执行视频号评论发布 Runner",
+      "description": "校验评论内容并经 ego-browser 定位作品评论入口。",
+      "runner": "channels_runner",
+      "command": "post-comment",
+      "mutating": true,
+      "params": {
+        "videoTitleKeyword": "{{videoTitleKeyword}}",
+        "commentText": "{{commentText}}",
+        "confirmLive": "{{confirmLive}}"
+      }
+    },
+    {
+      "step": 2,
+      "action": "pause_for_human",
+      "pauseInShadow": false,
+      "title": "人工核验评论内容与发送状态",
+      "description": "查看评论预览截图，确认后再以 confirmLive=true 正式提交。",
+      "message": "请查看评论定位与填写截图；若 confirmLive=false 当前尚未发出。"
+    }
+  ],
+  "verification": "channels_runner 返回 ok=true，shadow 校验通过且浏览器阶段已准确截图或完成发送回执。"
+}

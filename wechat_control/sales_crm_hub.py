@@ -413,7 +413,7 @@ class WeChatSalesCRMHub:
         deal_value: float = 0.0,
         tags: Optional[List[str]] = None,
         channel_type: str = "wechat",
-        wxid_override: Optional[str] = None,
+        account_wxid: Optional[str] = None,
     ) -> str:
         resolved = self._resolve_person_id_conn(conn, target)
         now_iso = _utc_iso(self.clock())
@@ -423,7 +423,7 @@ class WeChatSalesCRMHub:
             person_id = resolved
         else:
             person_id = _stable_person_id(clean_name)
-            wxid = (wxid_override or _stable_wxid(clean_name)).strip()
+            wxid = (account_wxid or _stable_wxid(clean_name)).strip()
             tags_str = json.dumps(list(tags or []), ensure_ascii=False)
             conn.execute(
                 "INSERT INTO crm_people "

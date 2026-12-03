@@ -497,7 +497,7 @@ class DouyinWeChatFunnelTests(unittest.TestCase):
             patch("wechat_control.douyin_wechat_bridge.time.sleep", return_value=None),
         ):
             res = self.engine.wechat_add_friend(
-                "18733111944",
+                "13800138000",
                 greeting="你好呀，我是智拓巨浪的安晓心，刚在抖音看到你发来的消息，这边加你微信详聊～",
                 remark="抖音引流-wavewave",
                 source_channel="douyin",

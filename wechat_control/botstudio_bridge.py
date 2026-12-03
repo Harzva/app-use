@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pwd
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -22,6 +23,17 @@ from .io_utils import atomic_write_json
 
 
 FOUR_TAB_PAGE_IDS = ["overview", "console", "workflows", "page_spec"]
+
+
+def _real_user_home() -> Path:
+    """Resolve the UID's real home directory without hardcoding any username."""
+    try:
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        if pw_dir:
+            return Path(pw_dir)
+    except Exception:
+        pass
+    return Path.home()
 
 
 def _utc_iso_now() -> str:
@@ -404,21 +416,34 @@ class BotStudioBridgeManager:
         self.standalone_app_bundle = self.wechat_bot_app_bundle
         self.standalone_app_bin = self.plugin_root / "bin" / "wechat-studio-app"
         self.standalone_cli_bin = self.bundle_root / "bin" / "wechat-bot"
-        self.user_apps_dir = Path("/Users/mac/Applications")
+        real_home = _real_user_home()
+        home_dirs = [Path.home()]
+        if real_home != Path.home():
+            home_dirs.append(real_home)
+        self.user_apps_dir = Path(
+            os.environ.get("WECHAT_USER_APPS_DIR") or (Path.home() / "Applications")
+        )
         self.installed_wechat_bot_app = self.user_apps_dir / "WeChat Bot.app"
         self.installed_studio_app = self.installed_wechat_bot_app
         self.dsh2codex_src = Path(
-            os.environ.get("OPENBOT_DSH2CODEX_DIR") or "/Volumes/SanDisk/OpenBot/dsh2codex-workbench/src"
+            os.environ.get("OPENBOT_DSH2CODEX_DIR")
+            or (self.bundle_root.parent / "OpenBot" / "dsh2codex-workbench" / "src")
         )
         self.codex_workbench_source = Path(
-            os.environ.get("OPENBOT_CODEX_WORKBENCH_SOURCE") or "/Volumes/SanDisk/OpenBot/codex-workbench-creator-20261115/source"
+            os.environ.get("OPENBOT_CODEX_WORKBENCH_SOURCE")
+            or (self.bundle_root.parent / "OpenBot" / "codex-workbench-creator-20261115" / "source")
         )
-        self.bot_studio_app = Path("/Users/mac/Applications/Bot Studio.app")
-        real_openbot_data = Path("/Users/mac/Library/Application Support/openbot")
-        self.bot_studio_data_dir = (
-            real_openbot_data
-            if real_openbot_data.is_dir()
-            else (Path.home() / "Library" / "Application Support" / "openbot")
+        self.bot_studio_app = next(
+            (h / "Applications" / "Bot Studio.app" for h in home_dirs if (h / "Applications" / "Bot Studio.app").exists()),
+            Path.home() / "Applications" / "Bot Studio.app",
+        )
+        self.bot_studio_data_dir = next(
+            (
+                h / "Library" / "Application Support" / "openbot"
+                for h in home_dirs
+                if (h / "Library" / "Application Support" / "openbot").is_dir()
+            ),
+            Path.home() / "Library" / "Application Support" / "openbot",
         )
         self.bundle_out_path = self.reports_dir / "botstudio_integration_bundle.json"
         self._signing_cache: Optional[Dict[str, Any]] = None
@@ -434,14 +459,19 @@ class BotStudioBridgeManager:
         candidates = [
             Path("/opt/homebrew/bin/node"),
             Path("/usr/local/bin/node"),
-            Path("/Users/mac/.hermes/node/bin/node"),
-            Path("/Users/mac/.local/bin/node"),
-            Path.home() / ".hermes" / "node" / "bin" / "node",
-            Path.home() / ".local" / "bin" / "node",
         ]
-        nvm_root = Path("/Users/mac/.nvm/versions/node")
-        if nvm_root.is_dir():
-            candidates.extend(sorted(nvm_root.glob("*/bin/node"), reverse=True))
+        home_dirs = [Path.home()]
+        real_home = _real_user_home()
+        if real_home != Path.home():
+            home_dirs.append(real_home)
+        for home_dir in home_dirs:
+            candidates.extend([
+                home_dir / ".hermes" / "node" / "bin" / "node",
+                home_dir / ".local" / "bin" / "node",
+            ])
+            nvm_root = home_dir / ".nvm" / "versions" / "node"
+            if nvm_root.is_dir():
+                candidates.extend(sorted(nvm_root.glob("*/bin/node"), reverse=True))
         for cand in candidates:
             if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)

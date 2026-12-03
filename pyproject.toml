@@ -9,12 +9,16 @@ description = "Standalone macOS WeChat RPA + Vision OCR + FTS5 KF Knowledge + We
 requires-python = ">=3.9"
 dependencies = []
 
+[project.optional-dependencies]
+wecom = ["wecom-aibot-python-sdk==1.0.2"]
+
 [project.scripts]
 wechat-bot = "wechat_control.cli:main"
 openbot-wechat = "wechat_control.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["wechat_control*"]
+include = ["wechat_control*", "vendor.salescrm*"]
 
 [tool.setuptools.package-data]
 wechat_control = ["workbench.html"]
+"vendor.salescrm" = ["LICENSE", "UPSTREAM.json"]
