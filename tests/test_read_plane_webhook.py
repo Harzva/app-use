@@ -210,6 +210,46 @@ class WebhookHttpTest(unittest.TestCase):
         self.assertEqual(dup_response["status"], "duplicate")
         self.assertTrue(dup_response["duplicate"])
 
+    def test_webhook_store_persistence_and_monitor_layer1_ingest(self):
+        from wechat_control.realtime_monitor import WeChatRealtimeMonitor
+
+        store_file = self.root / "webhook_replay.jsonl"
+        b1 = WhaleWebhookReadBackend(store_path=store_file)
+        r1 = b1.enqueue({"chat_id": "user_p1", "senderName": "测试好友", "msg_id": "p-1", "text": "持久消息1"})
+        self.assertEqual(r1["status"], "accepted")
+        self.assertTrue(store_file.is_file())
+
+        # Reloaded backend restores recent_messages & duplicate watermark
+        b2 = WhaleWebhookReadBackend(store_path=store_file)
+        self.assertEqual(b2.enqueue({"chat_id": "user_p1", "msg_id": "p-1", "text": "持久消息1"})["status"], "duplicate")
+        self.assertEqual(b2.recent_messages(limit=5)[0]["text"], "持久消息1")
+
+        # RealtimeMonitor ingests Layer 1 messages without touching Layer 2 OCR
+        set_webhook_backend(b2)
+        b2.enqueue({"chat_id": "user_p2", "senderName": "李四", "chat_title": "李四", "msg_id": "p-2", "text": "新推流消息"})
+        mon = WeChatRealtimeMonitor(
+            self.engine,
+            state_path=self.root / "mon_state.json",
+            events_path=self.root / "mon_events.jsonl",
+        )
+        with patch.object(mon.read_plane, "poll_control_events") as ctrl_mock:
+            mon._consume_read_plane_events(include_layer0=False)
+        ctrl_mock.assert_not_called()
+        state = mon.state_summary()
+        self.assertEqual(len(state["layer1Recent"]), 1)
+        self.assertEqual(state["layer1Recent"][0]["msgId"], "p-2")
+        self.assertEqual(state["contacts"]["李四"]["lastSeenPreview"], "新推流消息")
+        self.assertEqual(state["contacts"]["李四"]["lastLayer1MsgId"], "p-2")
+        self.assertEqual(state["contacts"]["李四"]["lastReadSource"], "whale_webhook")
+
+        rp_status = mon.get_read_plane_status()
+        self.assertTrue(rp_status["enabled"])
+        self.assertTrue(rp_status["layer1Active"])
+        self.assertIn("L1:local_sqlite", rp_status["layers"])
+
+        feed = mon.get_recent_feed(limit=10, layer="1")
+        self.assertTrue(any(item["msgId"] == "p-2" and item["layer"] == 1 for item in feed))
+
 
 if __name__ == "__main__":
     unittest.main()

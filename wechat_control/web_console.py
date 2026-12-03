@@ -3639,6 +3639,160 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
       .doc-ingest-row-2, .doc-strategy-grid { grid-template-columns: 1fr; }
     }
 
+    /* 活人感调校工作区 (#tab-humanizer) */
+    .hm-preset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+    }
+    .hm-preset-card {
+      text-align: left;
+      background: var(--surface-soft) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: var(--radius-md) !important;
+      padding: 12px 14px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: var(--text) !important;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .hm-preset-card:hover {
+      border-color: var(--primary) !important;
+      background: var(--surface-hover) !important;
+    }
+    .hm-preset-card.active {
+      border-color: var(--primary) !important;
+      background: color-mix(in srgb, var(--primary) 10%, var(--surface)) !important;
+    }
+    .hm-preset-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 650;
+      font-size: 13.5px;
+    }
+    .hm-preset-tag {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .hm-preset-card.active .hm-preset-tag {
+      background: var(--primary-soft);
+      border-color: transparent;
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .hm-preset-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .hm-toggle-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .hm-toggle-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-soft);
+      cursor: pointer;
+      font-size: 12.5px;
+    }
+    .hm-toggle-item:hover { border-color: var(--border-strong); }
+    .hm-toggle-item input[type="checkbox"] {
+      width: auto;
+      margin-top: 2px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+    .hm-toggle-title { font-weight: 600; color: var(--text); display: block; }
+    .hm-toggle-sub { font-size: 11.5px; color: var(--text-muted); display: block; margin-top: 1px; }
+    .hm-field-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .hm-field { display: flex; flex-direction: column; gap: 4px; }
+    .hm-field label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+    .hm-segmented {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-soft);
+      padding: 3px;
+      gap: 3px;
+      flex-wrap: wrap;
+    }
+    .hm-seg-btn {
+      background: transparent !important;
+      border: 1px solid transparent !important;
+      color: var(--text-secondary) !important;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+    .hm-seg-btn.active {
+      background: var(--surface) !important;
+      border-color: var(--primary) !important;
+      color: var(--primary) !important;
+      font-weight: 650;
+    }
+    .hm-sticker-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      margin-top: 10px;
+    }
+    .hm-sandbox-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .hm-bubble-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      text-align: right;
+    }
+    .hm-prompt-pre {
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 240px;
+      overflow: auto;
+      color: var(--text-secondary);
+    }
+    @media (max-width: 900px) {
+      .hm-field-row, .hm-sandbox-grid { grid-template-columns: 1fr; }
+    }
+
   </style>
 </head>
 <body>
@@ -3653,6 +3807,7 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
       <button type="button" class="tab-btn" data-tab="care" onclick="switchTab('care')">联系人</button>
       <button type="button" class="tab-btn" data-tab="moments" onclick="switchTab('moments')">朋友圈</button>
       <button type="button" class="tab-btn" data-tab="knowledge" onclick="switchTab('knowledge')">知识库</button>
+      <button type="button" class="tab-btn" data-tab="humanizer" onclick="switchTab('humanizer')">活人感调校</button>
       <button type="button" class="tab-btn" data-tab="sparring" onclick="switchTab('sparring')">🧪 测试与评分</button>
       <button type="button" class="tab-btn" data-tab="salescrm" onclick="switchTab('salescrm')">客户跟进</button>
       <button type="button" class="tab-btn" data-tab="omni" onclick="switchTab('omni')">全渠道矩阵</button>
@@ -4498,6 +4653,40 @@ WEB_CONSOLE_HTML = r"""<!DOCTYPE html>
               </div>
             </div>
           </div>
+          <details class="hosting-panel" id="readPlaneLiveCard" open>
+            <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; list-style:none;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:13.5px;">📡 实时消息动态流 · Layer 1 读平面</strong>
+                <span id="rpPillL0" class="hosting-badge off" title="Layer 0 WAL 轻量监测">L0 WAL</span>
+                <span id="rpPillL1Webhook" class="hosting-badge off" title="Layer 1 WhaleGirl HTTP Webhook 推流">L1 Webhook</span>
+                <span id="rpPillL1Sqlite" class="hosting-badge off" title="Layer 1 本地只读 SQLite 镜像库">L1 SQLite</span>
+                <span id="rpPillL2" class="hosting-badge off" title="Layer 2 原生小窗 Vision OCR">L2 小窗</span>
+              </div>
+              <span id="rpSummaryMeta" class="hosting-meta">正在读取读平面状态…</span>
+            </summary>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <div class="filter-pills" id="rpFilterPills" role="group" aria-label="读平面层级筛选">
+                <button type="button" class="filter-pill active" data-rp-layer="all" aria-pressed="true" onclick="setReadPlaneLayerFilter('all', this)">全部</button>
+                <button type="button" class="filter-pill" data-rp-layer="1" aria-pressed="false" onclick="setReadPlaneLayerFilter('1', this)">Layer 1 零UI</button>
+                <button type="button" class="filter-pill" data-rp-layer="2" aria-pressed="false" onclick="setReadPlaneLayerFilter('2', this)">Layer 2</button>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn-outline sm" onclick="loadReadPlaneFeed(true)">🔄 刷新动态</button>
+                <button type="button" class="btn-outline sm" id="rpTestWebhookBtn" onclick="testLayer1WebhookPush()">⚡ 测一下 Layer 1 推流</button>
+              </div>
+            </div>
+            <details id="rpSqliteConfigBox" style="margin-top:4px; font-size:12px;">
+              <summary style="cursor:pointer; color:var(--text-secondary);">📂 配置明文镜像库目录</summary>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:6px;">
+                <input type="text" id="rpSqliteDirInput" placeholder="明文 SQLite 目录路径（只读挂载）" aria-label="明文 SQLite 目录路径" style="flex:1 1 220px; min-width:180px; padding:4px 8px; border:1px solid var(--border); border-radius:6px;" />
+                <input type="text" id="rpSqliteTableInput" value="messages" placeholder="表名（默认 messages）" aria-label="SQLite 表名" style="width:120px; padding:4px 8px; border:1px solid var(--border); border-radius:6px;" />
+                <button type="button" class="btn-solid sm" onclick="saveLayer1SqliteDir()">保存只读目录</button>
+              </div>
+            </details>
+            <div id="readPlaneFeedList" style="margin-top:6px; max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; font-size:12.5px;">
+              <div class="hosting-empty">正在加载实时消息动态…</div>
+            </div>
+          </details>
           <div class="workos-goal-bar" id="workosGoalBar" aria-label="AI 员工岗位目标">
             <div class="workos-presets" role="group" aria-label="AI 员工岗位模板">
               <button type="button" class="workos-preset-btn active" data-workos-preset="private_ops" onclick="selectWorkosPreset('private_ops')">私域运营</button>
@@ -6208,6 +6397,215 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       </div>
     </section>
 
+    <!-- Tab: 活人感调校工作区 -->
+    <section id="tab-humanizer" class="tab-panel" aria-labelledby="humanizerWorkspaceTitle">
+      <div class="stats-heading">
+        <div>
+          <h1 id="humanizerWorkspaceTitle" class="contact-heading" tabindex="-1">活人感调校</h1>
+          <p class="chat-feedback" style="margin:2px 0 0;">5 档人设一键切换、外在表达开关、多气泡分段节奏、主动关怀时间窗、表情包库与实时微信气泡沙盒</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <span id="hmSyncStatus" style="font-size:12px; color:var(--text-muted);">未加载</span>
+          <button type="button" class="btn-outline sm" onclick="loadHumanizerStudio(true)">🔄 刷新配置</button>
+          <button type="button" class="btn-solid sm" id="hmTopSaveBtn" onclick="saveHumanizerSettings()">💾 保存配置</button>
+        </div>
+      </div>
+
+      <!-- 1. 人设一键切换 -->
+      <div class="panel-card" style="margin-top:10px;">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">1 · 人设一键切换</h2>
+            <div class="section-desc">一键套用预设人格模板并立即生效，也可在下方微调任意表达参数</div>
+          </div>
+          <span class="pill ok" id="hmActivePresetPill">预设读取中</span>
+        </div>
+        <div class="hm-preset-grid" id="humanizerPresetsGrid">
+          <div style="font-size:12.5px; color:var(--text-muted);">正在加载 5 套人设预设…</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top:14px;">
+        <!-- 2. 外在表达与多气泡节奏 -->
+        <div class="panel-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">2 · 外在表达与多气泡节奏</h2>
+              <div class="section-desc">控制口语风格、分句气泡数量与停顿感（不改变事实边界与红线）</div>
+            </div>
+          </div>
+          <div class="hm-toggle-list">
+            <label class="hm-toggle-item" for="hmRoastMode">
+              <input type="checkbox" id="hmRoastMode" />
+              <span><span class="hm-toggle-title">刀子嘴豆腐心 (roastMode)</span><span class="hm-toggle-sub">先轻怼吐槽、后给靠谱方案</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmProactiveExtend">
+              <input type="checkbox" id="hmProactiveExtend" />
+              <span><span class="hm-toggle-title">主动延展话题 (proactiveExtend)</span><span class="hm-toggle-sub">顺着对方话头自然追问一句</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmExpressOpinions">
+              <input type="checkbox" id="hmExpressOpinions" />
+              <span><span class="hm-toggle-title">主动表态 (expressOpinions)</span><span class="hm-toggle-sub">有明确倾向与感受，不机械端水</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmBubbleSplitEnabled">
+              <input type="checkbox" id="hmBubbleSplitEnabled" />
+              <span><span class="hm-toggle-title">多气泡分段发送 (bubbleSplitEnabled)</span><span class="hm-toggle-sub">按句意切分短句，模拟真人连发</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmStickerMoodEnabled">
+              <input type="checkbox" id="hmStickerMoodEnabled" />
+              <span><span class="hm-toggle-title">情绪配发表情包 (stickerMoodEnabled)</span><span class="hm-toggle-sub">按开心/傲娇/炸毛/抱抱自动配图</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmSlangBoost">
+              <input type="checkbox" id="hmSlangBoost" />
+              <span><span class="hm-toggle-title">口语热梗 (slangBoost)</span><span class="hm-toggle-sub">适度注入自然口语语气与热梗</span></span>
+            </label>
+            <label class="hm-toggle-item" for="hmPatReplyEnabled">
+              <input type="checkbox" id="hmPatReplyEnabled" />
+              <span><span class="hm-toggle-title">拍一拍互动 (patReplyEnabled)</span><span class="hm-toggle-sub">被拍一拍时给出轻量趣味回应</span></span>
+            </label>
+          </div>
+
+          <div class="hm-field-row">
+            <div class="hm-field">
+              <label id="hmEmojiLevelLabel">表情频率 (emojiLevel)</label>
+              <div class="hm-segmented" id="hmEmojiSegmented" role="group" aria-labelledby="hmEmojiLevelLabel">
+                <button type="button" class="hm-seg-btn" data-emoji-level="off" aria-pressed="false" onclick="setHumanizerEmojiLevel('off')">关</button>
+                <button type="button" class="hm-seg-btn" data-emoji-level="low" aria-pressed="false" onclick="setHumanizerEmojiLevel('low')">少</button>
+                <button type="button" class="hm-seg-btn active" data-emoji-level="normal" aria-pressed="true" onclick="setHumanizerEmojiLevel('normal')">正常</button>
+                <button type="button" class="hm-seg-btn" data-emoji-level="high" aria-pressed="false" onclick="setHumanizerEmojiLevel('high')">多</button>
+              </div>
+            </div>
+            <div class="hm-field">
+              <label for="hmMaxBubbles">最大气泡数（1–4）</label>
+              <input type="number" id="hmMaxBubbles" min="1" max="4" step="1" value="3" />
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+            <button type="button" class="btn-solid sm" onclick="saveHumanizerSettings()">💾 保存表达与节奏配置</button>
+          </div>
+        </div>
+
+        <!-- 3. 主动关怀时间窗（Care） & 表情包库统计 -->
+        <div class="panel-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">3 · 主动关怀时间窗（Care）&amp; 表情包库</h2>
+              <div class="section-desc">控制定时问候时段、静默退让阈值及本地情绪表情包库存</div>
+            </div>
+          </div>
+
+          <label class="hm-toggle-item" for="hmCareEnabled" style="margin-bottom:10px;">
+            <input type="checkbox" id="hmCareEnabled" />
+            <span><span class="hm-toggle-title">启用主动关怀问候 (care.enabled)</span><span class="hm-toggle-sub">仅在允许时间窗内按随机抖动发送自然问候</span></span>
+          </label>
+
+          <div class="hm-field" style="margin-bottom:10px;">
+            <label for="hmCareWindows">允许时间窗（英文逗号分隔，如 09:00-12:00, 14:00-23:00）</label>
+            <input type="text" id="hmCareWindows" placeholder="09:00-12:00, 14:00-23:00" />
+          </div>
+
+          <div class="hm-field-row">
+            <div class="hm-field">
+              <label for="hmCareEveryMinutes">关怀间隔（分钟）</label>
+              <input type="number" id="hmCareEveryMinutes" min="10" max="1440" value="180" />
+            </div>
+            <div class="hm-field">
+              <label for="hmCareMaxPerDay">每日上限（条）</label>
+              <input type="number" id="hmCareMaxPerDay" min="0" max="20" value="2" />
+            </div>
+            <div class="hm-field">
+              <label for="hmCareQuietAfterMinutes">静默退让（分钟）</label>
+              <input type="number" id="hmCareQuietAfterMinutes" min="5" max="10080" value="30" />
+            </div>
+            <div class="hm-field">
+              <label for="hmCareJitterMinutes">随机抖动（分钟）</label>
+              <input type="number" id="hmCareJitterMinutes" min="0" max="180" value="20" />
+            </div>
+          </div>
+
+          <details style="margin-bottom:10px; font-size:12.5px;">
+            <summary style="cursor:pointer; font-weight:600; color:var(--text-secondary);">群聊接话与避让策略 (groupPolicy)</summary>
+            <div class="hm-field-row" style="margin-top:8px;">
+              <div class="hm-field">
+                <label for="hmGroupAutoQuietMinutes">闭嘴静默时长（分钟）</label>
+                <input type="number" id="hmGroupAutoQuietMinutes" min="1" max="1440" value="30" />
+              </div>
+              <div class="hm-field">
+                <label for="hmGroupEngagedMinutes">活跃接话窗口（分钟）</label>
+                <input type="number" id="hmGroupEngagedMinutes" min="1" max="120" value="5" />
+              </div>
+            </div>
+            <label class="hm-toggle-item" for="hmGroupAvoidDebate">
+              <input type="checkbox" id="hmGroupAvoidDebate" />
+              <span><span class="hm-toggle-title">避让多人激烈讨论 (avoidInterruptingDebate)</span><span class="hm-toggle-sub">群内多人连续互怼或严肃讨论时不主动插嘴</span></span>
+            </label>
+          </details>
+
+          <div class="hm-sticker-bar" id="hmStickerStats">
+            <span class="pill">表情包库：加载中…</span>
+          </div>
+
+          <div id="hmGroupStatesBox" style="margin-top:8px; display:flex; flex-wrap:wrap; gap:6px;" hidden></div>
+
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+            <button type="button" class="btn-solid sm" onclick="saveHumanizerSettings()">💾 保存 Care 与群聊配置</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 实时多气泡试聊沙盒 -->
+      <div class="panel-card" style="margin-top:14px;">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">4 · 实时多气泡试聊沙盒</h2>
+            <div class="section-desc">测试当前人设与开关下的多气泡拆分、打字间隔、情绪表情包命中及群聊决策</div>
+          </div>
+        </div>
+
+        <div class="hm-sandbox-grid">
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div class="hm-field">
+              <label for="hmPreviewIncoming">对方发来消息 (incomingText)</label>
+              <textarea id="hmPreviewIncoming" rows="2" placeholder="例如：周末还要加班修 bug，真的要累麻了…">周末还要加班修 bug，真的要累麻了…</textarea>
+            </div>
+            <div class="hm-field">
+              <label for="hmPreviewDraft">可选草稿回复 (draftReply，留空自动按当前人设生成)</label>
+              <textarea id="hmPreviewDraft" rows="2" placeholder="可选：输入已有草稿预览分段拆泡、语气润色与表情包命中"></textarea>
+            </div>
+            <div class="hm-field">
+              <label for="hmPreviewTarget">测试对象 / 群聊名称 (target)</label>
+              <input type="text" id="hmPreviewTarget" value="测试好友" placeholder="好友备注或群名称" />
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                <input type="checkbox" id="hmPreviewIsGroup" style="width:auto;" />
+                群聊场景 (isGroup)
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                <input type="checkbox" id="hmPreviewIsOwner" style="width:auto;" />
+                主人身份 (isOwner)
+              </label>
+              <button type="button" class="btn-solid" id="hmPreviewBtn" onclick="runHumanizerPreview()" style="margin-left:auto;">✨ 实时试聊预览</button>
+            </div>
+          </div>
+
+          <div id="hmPreviewOutput" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="chip-row" id="hmPreviewBadges">
+              <span class="pill">点击「实时试聊预览」查看多气泡、情绪与决策</span>
+            </div>
+            <div class="chat-bubble-stream" id="hmPreviewBubbleStream" style="min-height:190px; max-height:320px;">
+              <div class="bubble-sep">微信试聊气泡预览区</div>
+            </div>
+            <details style="font-size:12.5px;">
+              <summary style="cursor:pointer; font-weight:600; color:var(--text-secondary);">查看生成 Prompt 预览 (promptPreview)</summary>
+              <pre id="hmPromptPreview" class="hm-prompt-pre">尚未运行预览</pre>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Tab: 🧪 测试与评分工作区 -->
     <section id="tab-sparring" class="tab-panel" aria-labelledby="sparringWorkspaceTitle">
       <div class="stats-heading">
@@ -6219,6 +6617,107 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
           <button type="button" class="btn-outline sm" onclick="loadSparringWorkspace(true)">🔄 刷新数据</button>
           <button type="button" class="btn-solid sm" id="sparringRegressionBtn" onclick="runSparringRegressionSuite()">🧪 一键回归验证</button>
         </div>
+      </div>
+
+      <!-- ⚔️ ClawBot 多模态对抗训练与双向进化 -->
+      <div class="panel-card" id="clawbotArenaCard" style="margin-top:10px; margin-bottom:14px;">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">⚔️ ClawBot 多模态对抗训练与双向进化</h2>
+            <div class="section-desc">联动 <code>clawbot-agy</code> 守护与四模态（文字多气泡 / 情绪表情包 / 豆包语音 / 视频），在安全熔断护栏下实测互怼并沉淀双向活人感评分</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn-outline sm" onclick="loadClawbotArenaStatus(true)">🔄 刷新守护状态</button>
+            <button type="button" class="btn-solid sm" id="arenaBindBtn" onclick="bindClawbotArena()">🔗 一键绑定 ClawBot &amp; 拉起守护</button>
+          </div>
+        </div>
+
+        <!-- 1. 顶部实时状态条 -->
+        <div class="hm-sticker-bar" id="arenaStatusStrip" style="margin-top:0; margin-bottom:12px;">
+          <span class="pill" id="arenaBridgeBadge">clawbot-agy：检测中</span>
+          <span class="pill" id="arenaRouteBadge">路由：—</span>
+          <span class="pill" id="arenaTargetBadge">目标绑定：待检测</span>
+          <div class="chip-row" id="arenaModalityLights" style="margin-left:auto;">
+            <span class="pill">文字多气泡</span>
+            <span class="pill">表情包</span>
+            <span class="pill">豆包语音</span>
+            <span class="pill">视频 .mp4</span>
+          </div>
+        </div>
+
+        <!-- 2. 对抗参数配置 -->
+        <div class="hm-field-row">
+          <div class="hm-field">
+            <label for="arenaTargetInput">目标会话 (target)</label>
+            <input type="text" id="arenaTargetInput" value="微信 ClawBot" placeholder="微信 ClawBot" />
+          </div>
+          <div class="hm-field">
+            <label for="arenaScenarioSelect">对抗场景 (scenarioId)</label>
+            <select id="arenaScenarioSelect" onchange="updateArenaScenarioHint()"></select>
+          </div>
+        </div>
+        <div id="arenaScenarioDesc" style="font-size:12px; color:var(--text-muted); margin:-4px 0 10px;"></div>
+
+        <div class="hm-field-row" style="grid-template-columns:repeat(3, minmax(0, 1fr));">
+          <div class="hm-field">
+            <label for="arenaMaxRounds">最大轮数（1–20）</label>
+            <input type="number" id="arenaMaxRounds" min="1" max="20" step="1" value="5" />
+          </div>
+          <div class="hm-field">
+            <label for="arenaCooldownSeconds">每轮冷却（秒）</label>
+            <input type="number" id="arenaCooldownSeconds" min="0" max="60" step="0.5" value="3" />
+          </div>
+          <div class="hm-field">
+            <label for="arenaModeSelect">运行模式 (mode)</label>
+            <select id="arenaModeSelect" onchange="toggleArenaLiveConfirm()">
+              <option value="simulated">simulated · 安全模拟对抗（不发真实微信）</option>
+              <option value="live">live · 微信实机对抗（真实发送）</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:10px;">
+          <span style="font-size:12px; font-weight:600; color:var(--text-secondary);">启用模态：</span>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="arenaModText" checked style="width:auto;" /> 文字多气泡 (text)
+          </label>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="arenaModSticker" checked style="width:auto;" /> 表情包 (sticker)
+          </label>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="arenaModVoice" checked style="width:auto;" /> 豆包语音 (voice)
+          </label>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="arenaModVideo" checked style="width:auto;" /> 视频 .mp4 (video)
+          </label>
+        </div>
+
+        <div class="hm-field-row">
+          <div class="hm-field">
+            <label for="arenaVideoPath">可选自定义视频路径 (videoPath，留空自动生成 1s 示例 .mp4)</label>
+            <input type="text" id="arenaVideoPath" placeholder="留空则使用默认 1 秒测试短视频" />
+          </div>
+          <div class="hm-field">
+            <label for="arenaOpeningText">可选开场白 (openingText)</label>
+            <input type="text" id="arenaOpeningText" placeholder="留空则按场景自动生成开场白" />
+          </div>
+        </div>
+
+        <div id="arenaLiveConfirmWrap" style="margin-bottom:10px; padding:9px 12px; border-radius:var(--radius-sm); border:1px solid #f59e0b; background:var(--vip-soft);" hidden>
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" id="arenaConfirmSend" style="width:auto;" />
+            我已确认：允许在微信实机模式下向目标会话真实发送文字、表情包、语音与视频（受连续错误/重复回复熔断保护）
+          </label>
+        </div>
+
+        <!-- 3. 控制与结果区 -->
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+          <button type="button" class="btn-solid sm" id="arenaStartBtn" onclick="startClawbotArena()">▶ 开始对抗训练</button>
+          <button type="button" class="btn-outline sm" id="arenaStopBtn" onclick="stopClawbotArena()">⏹ 立即熔断停止</button>
+          <span id="arenaRunStatusText" style="font-size:12px; color:var(--text-muted);">待命</span>
+        </div>
+
+        <div id="arenaResultBox" style="display:flex; flex-direction:column; gap:10px;"></div>
       </div>
 
       <div class="sparring-grid" style="margin-top:10px;">
@@ -6605,11 +7104,13 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       });
       const more = document.querySelector(".nav-more");
       if (more) more.open = false;
+      if (tab === "monitor") loadReadPlaneFeed(false);
       if (tab === "stats") loadBackgroundObservation();
       if (tab === "omni") { loadOmniChannels(false); loadDouyinFunnel(); }
       if (tab === "appuse") loadAppUseStudio(false);
       if (tab === "moments") loadMoments(false);
-      if (tab === "sparring") loadSparringWorkspace(false);
+      if (tab === "humanizer") loadHumanizerStudio(false);
+      if (tab === "sparring") { loadSparringWorkspace(false); loadClawbotArenaStatus(false); }
     }
 
     function contactKey(profile) {
@@ -6692,6 +7193,7 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
         }
         renderAll();
         loadHosting();
+        loadReadPlaneFeed(false);
         loadBusinessSurveyStatus();
         setStatText("statsCaption", "本地归档与监控记录 · " + new Date().toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit"}) + " 已读取");
         if (notify) showToast("已刷新最新微信控制端状态");
@@ -16680,6 +17182,788 @@ POST /api/watch-once      -> 立即执行一轮实时监控巡检</pre>
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = prevTxt; }
       }
+    }
+
+    /* ---------- 活人感调校工作区 (#tab-humanizer) ---------- */
+    let HUMANIZER_STATE = null;
+    let HUMANIZER_EMOJI_LEVEL = "normal";
+
+    const HM_MOOD_LABELS = {
+      happy: "开心",
+      tsundere: "傲娇",
+      angry: "炸毛",
+      empathy: "抱抱",
+      neutral: "平和",
+    };
+
+    function setHumanizerStatus(text, isError = false) {
+      const el = document.getElementById("hmSyncStatus");
+      if (!el) return;
+      el.textContent = text || "";
+      el.style.color = isError ? "var(--danger)" : "var(--text-muted)";
+    }
+
+    function setHumanizerEmojiLevel(level) {
+      const valid = ["off", "low", "normal", "high"];
+      const next = valid.includes(level) ? level : "normal";
+      HUMANIZER_EMOJI_LEVEL = next;
+      document.querySelectorAll("#hmEmojiSegmented .hm-seg-btn").forEach((btn) => {
+        const active = btn.dataset.emojiLevel === next;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    function renderHumanizerPresets(presets, activeId) {
+      const grid = document.getElementById("humanizerPresetsGrid");
+      const pill = document.getElementById("hmActivePresetPill");
+      if (!grid) return;
+      const list = Array.isArray(presets) ? presets : [];
+      if (!list.length) {
+        grid.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">暂无人设预设</div>';
+        if (pill) pill.textContent = "未配置";
+        return;
+      }
+      let activeName = activeId || "";
+      grid.innerHTML = list.map((p) => {
+        const pid = String(p.id || p.presetId || "");
+        const pname = String(p.name || p.title || pid);
+        const isActive = pid && pid === activeId;
+        if (isActive) activeName = pname;
+        const rawTags = Array.isArray(p.tags) ? p.tags : (p.tagline ? [p.tagline] : []);
+        const tagBadge = isActive ? "当前生效" : String(p.tag || p.tagline || rawTags[0] || "点击切换");
+        const tagsHtml = rawTags.slice(0, 3).map((t) => '<span class="pill">' + escapeHtml(t) + '</span>').join("");
+        const desc = String(p.description || p.summary || p.style || "");
+        return '<button type="button" class="hm-preset-card' + (isActive ? ' active' : '') + '" data-preset-id="' + escapeHtml(pid) + '" aria-pressed="' + String(isActive) + '" onclick="applyHumanizerPreset(decodeURIComponent(\'' + encArg(pid) + '\'))">' +
+          '<div class="hm-preset-head"><span>' + escapeHtml(pname) + '</span><span class="hm-preset-tag">' + escapeHtml(tagBadge) + '</span></div>' +
+          (tagsHtml ? '<div class="chip-row">' + tagsHtml + '</div>' : '') +
+          '<div class="hm-preset-desc">' + escapeHtml(desc) + '</div>' +
+          '</button>';
+      }).join("");
+      if (pill) pill.textContent = activeName ? ("当前：" + activeName) : "自定义调校";
+    }
+
+    function renderHumanizerStickers(stickers) {
+      const box = document.getElementById("hmStickerStats");
+      if (!box) return;
+      const st = stickers || {};
+      const total = Number(st.total || 0);
+      const byMood = st.byMood || {};
+      const moodChips = Object.keys(byMood).map((k) => {
+        const label = HM_MOOD_LABELS[k] || k;
+        return '<span class="pill">' + escapeHtml(label) + ' · ' + escapeHtml(byMood[k]) + '</span>';
+      }).join("");
+      const rootHint = st.root ? '<span style="font-size:11.5px; color:var(--text-muted); margin-left:auto;">目录：' + escapeHtml(st.root) + '</span>' : "";
+      box.innerHTML = '<span class="pill ' + (total > 0 ? 'ok' : 'warn') + '">表情包库存：' + escapeHtml(total) + ' 张</span>' + moodChips + rootHint;
+    }
+
+    function renderHumanizerGroupStates(groupStates) {
+      const box = document.getElementById("hmGroupStatesBox");
+      if (!box) return;
+      const entries = Object.entries(groupStates || {});
+      if (!entries.length) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      box.hidden = false;
+      const nowSec = Date.now() / 1000;
+      box.innerHTML = entries.slice(0, 12).map(([chat, st]) => {
+        const info = st || {};
+        const isSilent = Number(info.silentUntil || 0) > nowSec;
+        const badgeCls = isSilent ? "pill warn" : "pill";
+        const label = isSilent ? "静默中" : "已记录";
+        return '<span class="' + badgeCls + '" style="display:inline-flex; align-items:center; gap:5px;">' +
+          escapeHtml(chat) + '（' + label + '）' +
+          (isSilent ? '<button type="button" class="link-btn" onclick="resetHumanizerGroupSilence(decodeURIComponent(\'' + encArg(chat) + '\'))">恢复</button>' : '') +
+          '</span>';
+      }).join("");
+    }
+
+    function renderHumanizerStudio(data) {
+      HUMANIZER_STATE = data || {};
+      const s = data?.settings || {};
+      renderHumanizerPresets(data?.presets || [], s.presetId || "");
+
+      const setChecked = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = Boolean(val);
+      };
+      const setVal = (id, val, fallback) => {
+        const el = document.getElementById(id);
+        if (el) el.value = (val !== undefined && val !== null) ? String(val) : String(fallback);
+      };
+
+      setChecked("hmRoastMode", s.roastMode);
+      setChecked("hmProactiveExtend", s.proactiveExtend);
+      setChecked("hmExpressOpinions", s.expressOpinions);
+      setChecked("hmBubbleSplitEnabled", s.bubbleSplitEnabled !== false);
+      setChecked("hmStickerMoodEnabled", s.stickerMoodEnabled !== false);
+      setChecked("hmSlangBoost", s.slangBoost);
+      setChecked("hmPatReplyEnabled", s.patReplyEnabled !== false);
+      setHumanizerEmojiLevel(s.emojiLevel || "normal");
+      setVal("hmMaxBubbles", s.maxBubbles, 3);
+
+      const care = s.care || {};
+      setChecked("hmCareEnabled", care.enabled);
+      const winList = Array.isArray(care.windows) ? care.windows : (care.windows ? [String(care.windows)] : ["09:00-12:00", "14:00-23:00"]);
+      setVal("hmCareWindows", winList.join(", "), "09:00-12:00, 14:00-23:00");
+      setVal("hmCareEveryMinutes", care.everyMinutes, 180);
+      setVal("hmCareMaxPerDay", care.maxPerDay, 2);
+      setVal("hmCareQuietAfterMinutes", care.quietAfterMinutes, 30);
+      setVal("hmCareJitterMinutes", care.jitterMinutes, 20);
+
+      const gp = s.groupPolicy || {};
+      setVal("hmGroupAutoQuietMinutes", gp.autoQuietMinutes, 30);
+      setVal("hmGroupEngagedMinutes", gp.engagedWindowMinutes, 5);
+      setChecked("hmGroupAvoidDebate", gp.avoidInterruptingDebate !== false);
+
+      renderHumanizerStickers(data?.stickers || {});
+      renderHumanizerGroupStates(data?.groupStates || {});
+      setHumanizerStatus("已同步 · " + new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    }
+
+    function collectHumanizerSettings() {
+      const readBool = (id) => Boolean(document.getElementById(id)?.checked);
+      const readInt = (id, fallback, minVal, maxVal) => {
+        const raw = parseInt(document.getElementById(id)?.value ?? "", 10);
+        const num = Number.isFinite(raw) ? raw : fallback;
+        return Math.min(maxVal, Math.max(minVal, num));
+      };
+      const rawWin = String(document.getElementById("hmCareWindows")?.value || "");
+      const windows = rawWin.split(/[,，\n]+/).map((x) => x.trim()).filter(Boolean);
+      return {
+        presetId: HUMANIZER_STATE?.settings?.presetId || "jingjing-sharp",
+        roastMode: readBool("hmRoastMode"),
+        proactiveExtend: readBool("hmProactiveExtend"),
+        expressOpinions: readBool("hmExpressOpinions"),
+        emojiLevel: HUMANIZER_EMOJI_LEVEL || "normal",
+        bubbleSplitEnabled: readBool("hmBubbleSplitEnabled"),
+        maxBubbles: readInt("hmMaxBubbles", 3, 1, 4),
+        slangBoost: readBool("hmSlangBoost"),
+        stickerMoodEnabled: readBool("hmStickerMoodEnabled"),
+        patReplyEnabled: readBool("hmPatReplyEnabled"),
+        care: {
+          enabled: readBool("hmCareEnabled"),
+          windows: windows.length ? windows : ["09:00-12:00", "14:00-23:00"],
+          everyMinutes: readInt("hmCareEveryMinutes", 180, 10, 1440),
+          jitterMinutes: readInt("hmCareJitterMinutes", 20, 0, 180),
+          maxPerDay: readInt("hmCareMaxPerDay", 2, 0, 20),
+          quietAfterMinutes: readInt("hmCareQuietAfterMinutes", 30, 5, 10080),
+        },
+        groupPolicy: {
+          autoQuietMinutes: readInt("hmGroupAutoQuietMinutes", 30, 1, 1440),
+          engagedWindowMinutes: readInt("hmGroupEngagedMinutes", 5, 1, 120),
+          avoidInterruptingDebate: readBool("hmGroupAvoidDebate"),
+        },
+      };
+    }
+
+    async function loadHumanizerStudio(notify = false) {
+      try {
+        setHumanizerStatus("读取中…");
+        const { status, data } = await apiJson("/api/humanizer-studio");
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "需要授权或后端尚未就绪");
+        }
+        renderHumanizerStudio(data);
+        if (notify) showToast("已刷新活人感调校配置");
+      } catch (err) {
+        const msg = err?.message || String(err || "加载失败");
+        setHumanizerStatus("读取失败：" + msg, true);
+        if (notify) showToast("加载失败：" + msg);
+      }
+    }
+
+    async function applyHumanizerPreset(presetId) {
+      if (!presetId) return;
+      try {
+        setHumanizerStatus("正在切换人设…");
+        const { status, data } = await apiJson("/api/humanizer-studio", {
+          method: "POST",
+          body: JSON.stringify({ applyPreset: presetId }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "切换预设失败");
+        }
+        renderHumanizerStudio(data);
+        showToast("已切换人设预设：" + presetId);
+      } catch (err) {
+        const msg = err?.message || String(err || "切换失败");
+        setHumanizerStatus("切换失败：" + msg, true);
+        showToast(msg);
+      }
+    }
+
+    async function saveHumanizerSettings() {
+      const btn = document.getElementById("hmTopSaveBtn");
+      if (btn) btn.disabled = true;
+      try {
+        setHumanizerStatus("正在保存…");
+        const payload = collectHumanizerSettings();
+        const { status, data } = await apiJson("/api/humanizer-studio", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "保存配置失败");
+        }
+        renderHumanizerStudio(data);
+        showToast("活人感调校配置已保存生效");
+      } catch (err) {
+        const msg = err?.message || String(err || "保存失败");
+        setHumanizerStatus("保存失败：" + msg, true);
+        showToast(msg);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function resetHumanizerGroupSilence(chatName) {
+      try {
+        const { status, data } = await apiJson("/api/humanizer-studio", {
+          method: "POST",
+          body: JSON.stringify({ resetGroupSilence: chatName }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "重置失败");
+        }
+        renderHumanizerStudio(data);
+        showToast("已恢复群聊接话：" + chatName);
+      } catch (err) {
+        showToast(err?.message || "操作失败");
+      }
+    }
+
+    function renderHumanizerPreview(data, incomingText) {
+      const badgesBox = document.getElementById("hmPreviewBadges");
+      const streamBox = document.getElementById("hmPreviewBubbleStream");
+      const promptEl = document.getElementById("hmPromptPreview");
+      const mood = String(data?.mood || "neutral");
+      const moodLabel = HM_MOOD_LABELS[mood] || mood;
+      const sticker = data?.sticker || null;
+      const groupDec = data?.groupDecision || {};
+      const careCheck = data?.careCheck || {};
+
+      if (badgesBox) {
+        const decAction = String(groupDec.action || "reply");
+        const decCls = (decAction === "ignore" || decAction === "silent") ? "pill warn" : "pill ok";
+        const careCls = careCheck.shouldSend ? "pill accent" : "pill";
+        const stickerBadge = sticker && sticker.filename
+          ? '<span class="pill ok">表情包命中：' + escapeHtml((HM_MOOD_LABELS[sticker.mood] || sticker.mood || moodLabel) + " / " + sticker.filename) + '</span>'
+          : '<span class="pill">表情包：未附带</span>';
+        badgesBox.innerHTML =
+          '<span class="pill accent">情绪：' + escapeHtml(moodLabel) + '</span>' +
+          stickerBadge +
+          '<span class="' + decCls + '">群聊决策：' + escapeHtml(decAction + (groupDec.reason ? " · " + groupDec.reason : "")) + '</span>' +
+          '<span class="' + careCls + '">Care 检查：' + escapeHtml((careCheck.shouldSend ? "可发送" : "跳过") + (careCheck.reason ? " · " + careCheck.reason : "")) + '</span>';
+      }
+
+      if (streamBox) {
+        const bubbles = Array.isArray(data?.bubbles) && data.bubbles.length
+          ? data.bubbles
+          : (data?.replyText ? [{ text: String(data.replyText), delayMs: 0 }] : []);
+        const peerHtml = incomingText
+          ? '<div class="bubble-row peer"><div class="bubble peer">' + escapeHtml(incomingText) + '</div></div>'
+          : "";
+        const selfHtml = bubbles.map((b, idx) => {
+          const delay = Number(b?.delayMs || 0);
+          return '<div class="bubble-row self" style="flex-direction:column; align-items:flex-end;">' +
+            '<div class="bubble self">' + escapeHtml(b?.text || "") + '</div>' +
+            '<div class="hm-bubble-meta">第 ' + (idx + 1) + ' 泡 · +' + escapeHtml(delay) + ' ms</div>' +
+            '</div>';
+        }).join("");
+        const stickerCard = sticker && sticker.filename
+          ? '<div class="bubble-row system"><div class="bubble system-card">🖼️ 附带情绪表情包：<strong>' + escapeHtml(sticker.filename) + '</strong>（' + escapeHtml(HM_MOOD_LABELS[sticker.mood] || sticker.mood || "") + '）</div></div>'
+          : "";
+        streamBox.innerHTML = peerHtml + (selfHtml || '<div class="bubble-sep">本次策略决定静默不插话</div>') + stickerCard;
+      }
+
+      if (promptEl) {
+        promptEl.textContent = String(data?.promptPreview || "（无 Prompt 预览）");
+      }
+    }
+
+    async function runHumanizerPreview() {
+      const btn = document.getElementById("hmPreviewBtn");
+      const incomingText = String(document.getElementById("hmPreviewIncoming")?.value || "").trim();
+      const draftReply = String(document.getElementById("hmPreviewDraft")?.value || "");
+      const target = String(document.getElementById("hmPreviewTarget")?.value || "测试好友").trim() || "测试好友";
+      const isGroup = Boolean(document.getElementById("hmPreviewIsGroup")?.checked);
+      const isOwner = Boolean(document.getElementById("hmPreviewIsOwner")?.checked);
+      if (!incomingText && !draftReply.trim()) {
+        showToast("请输入对方消息或草稿回复");
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ 生成预览…"; }
+      try {
+        const { status, data } = await apiJson("/api/humanizer-preview", {
+          method: "POST",
+          body: JSON.stringify({
+            incomingText,
+            draftReply,
+            target,
+            isGroup,
+            isOwner,
+          }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "预览失败");
+        }
+        renderHumanizerPreview(data, incomingText);
+      } catch (err) {
+        showToast("试聊预览失败：" + (err?.message || err));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "✨ 实时试聊预览"; }
+      }
+    }
+
+    /* ---------- ClawBot 多模态对抗训练与双向进化 (#clawbotArenaCard) ---------- */
+    let ARENA_STATE = null;
+    let ARENA_POLL_TIMER = null;
+
+    function stopArenaPolling() {
+      if (ARENA_POLL_TIMER) {
+        clearInterval(ARENA_POLL_TIMER);
+        ARENA_POLL_TIMER = null;
+      }
+    }
+
+    function startArenaPolling() {
+      stopArenaPolling();
+      ARENA_POLL_TIMER = setInterval(() => {
+        loadClawbotArenaStatus(false);
+      }, 2000);
+    }
+
+    function toggleArenaLiveConfirm() {
+      const mode = document.getElementById("arenaModeSelect")?.value || "simulated";
+      const wrap = document.getElementById("arenaLiveConfirmWrap");
+      if (wrap) wrap.hidden = mode !== "live";
+    }
+
+    function updateArenaScenarioHint() {
+      const sel = document.getElementById("arenaScenarioSelect");
+      const desc = document.getElementById("arenaScenarioDesc");
+      if (!sel || !desc) return;
+      const list = Array.isArray(ARENA_STATE?.scenarios) ? ARENA_STATE.scenarios : [];
+      const found = list.find((s) => String(s.id || "") === sel.value);
+      desc.textContent = found?.description || "";
+    }
+
+    function renderArenaModalityLights(modalities) {
+      const box = document.getElementById("arenaModalityLights");
+      if (!box) return;
+      if (Array.isArray(modalities)) {
+        const labels = { text: "文字多气泡", sticker: "表情包", voice: "豆包语音", video: "视频 .mp4" };
+        box.innerHTML = modalities.map((m) => '<span class="pill ok">● ' + escapeHtml(labels[m] || m) + '</span>').join("");
+        return;
+      }
+      const m = modalities || {};
+      const stReady = Boolean(m.sticker?.ready);
+      const stCnt = Number(m.sticker?.count || 0);
+      const vReady = Boolean(m.voice?.ready);
+      const vProv = m.voice?.provider ? (" · " + m.voice.provider) : "";
+      const vidReady = Boolean(m.video?.ready);
+      const vidDrv = m.video?.driver ? (" · " + m.video.driver) : "";
+      box.innerHTML =
+        '<span class="pill ' + (m.text !== false ? 'ok' : 'warn') + '">● 文字多气泡</span>' +
+        '<span class="pill ' + (stReady ? 'ok' : 'warn') + '">● 表情包（' + escapeHtml(stCnt) + '）</span>' +
+        '<span class="pill ' + (vReady ? 'ok' : 'warn') + '">● 豆包语音' + escapeHtml(vProv) + '</span>' +
+        '<span class="pill ' + (vidReady ? 'ok' : 'warn') + '">● 视频 .mp4' + escapeHtml(vidDrv) + '</span>';
+    }
+
+    function renderArenaRuns(activeRun, recentRuns) {
+      const box = document.getElementById("arenaResultBox");
+      const statusText = document.getElementById("arenaRunStatusText");
+      const startBtn = document.getElementById("arenaStartBtn");
+      const stopBtn = document.getElementById("arenaStopBtn");
+      const running = Boolean(activeRun);
+      if (startBtn) startBtn.disabled = running;
+      if (stopBtn) stopBtn.disabled = !running;
+
+      const latest = activeRun || (Array.isArray(recentRuns) && recentRuns.length ? recentRuns[recentRuns.length - 1] : null);
+      if (statusText) {
+        if (activeRun) {
+          statusText.textContent = "⏳ 对抗运行中：第 " + (activeRun.roundsCompleted ?? 0) + "/" + (activeRun.roundsRequested ?? "?") + " 轮（" + (activeRun.mode || "simulated") + "）";
+        } else if (latest) {
+          statusText.textContent = "✅ 最近轮次已结束：" + (latest.status || "completed") + (latest.stopReason ? (" · " + latest.stopReason) : "");
+        } else {
+          statusText.textContent = "待命";
+        }
+      }
+
+      if (!box) return;
+      if (!latest) {
+        box.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">尚未运行对抗训练；点击上方「▶ 开始对抗训练」即可跑通多模态互怼与双向评分。</div>';
+        return;
+      }
+
+      const wScore = latest.wechatBotAvgScore ?? "—";
+      const cScore = latest.clawBotAvgScore ?? "—";
+      const covered = Array.isArray(latest.modalitiesCovered) ? latest.modalitiesCovered : [];
+      const suggestions = Array.isArray(latest.upgradeSuggestions) ? latest.upgradeSuggestions : [];
+      const turns = Array.isArray(latest.turns) ? latest.turns : [];
+
+      const kpiHtml =
+        '<div class="metrics-row" style="grid-template-columns:repeat(3, minmax(0,1fr));">' +
+          '<div class="mini-stat"><div class="label">WeChatBot 活人感均分</div><div class="value">' + escapeHtml(wScore) + '</div></div>' +
+          '<div class="mini-stat"><div class="label">ClawBot 对手活人感均分</div><div class="value">' + escapeHtml(cScore) + '</div></div>' +
+          '<div class="mini-stat"><div class="label">完成轮次 / 终止原因</div><div class="value" style="font-size:14px;">' + escapeHtml((latest.roundsCompleted ?? turns.length) + "/" + (latest.roundsRequested ?? turns.length)) + ' · ' + escapeHtml(latest.stopReason || latest.status || "running") + '</div></div>' +
+        '</div>';
+
+      const covHtml = '<div class="chip-row">' +
+        '<span style="font-size:12px; color:var(--text-secondary); font-weight:600;">覆盖模态：</span>' +
+        (covered.length ? covered.map((m) => '<span class="pill accent">' + escapeHtml(m) + '</span>').join("") : '<span class="pill">暂无</span>') +
+        '</div>';
+
+      const sugHtml = suggestions.length
+        ? '<div style="font-size:12.5px; padding:8px 10px; border-radius:var(--radius-sm); background:var(--surface-soft); border:1px solid var(--border);">' +
+            '<strong>进化建议 (upgradeSuggestions)：</strong>' +
+            '<ul style="margin:4px 0 0 18px; padding:0;">' +
+              suggestions.map((s) => '<li>' + escapeHtml(s) + '</li>').join("") +
+            '</ul>' +
+          '</div>'
+        : "";
+
+      const turnsHtml = turns.length
+        ? '<div style="display:flex; flex-direction:column; gap:6px; max-height:280px; overflow-y:auto;">' +
+            turns.map((t) => {
+              const receipt = t.sendReceipt || {};
+              const okFlag = receipt.ok !== false;
+              const wEval = t.wechatBotEval?.humanLikenessScore;
+              const cEval = t.clawBotEval?.humanLikenessScore;
+              return '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:var(--surface-soft); border:1px solid var(--border); font-size:12.5px;">' +
+                '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:4px;">' +
+                  '<span class="pill accent">第 ' + escapeHtml(t.round) + ' 轮</span>' +
+                  '<span class="pill">' + escapeHtml(t.modality || "text") + '</span>' +
+                  '<span class="pill ' + (okFlag ? 'ok' : 'danger') + '">' + (okFlag ? '发送回执 OK' : ('失败：' + escapeHtml(receipt.error || receipt.code || 'err'))) + '</span>' +
+                  (wEval !== undefined ? '<span class="pill">我方 ' + escapeHtml(wEval) + ' 分</span>' : '') +
+                  (cEval !== undefined ? '<span class="pill">对手 ' + escapeHtml(cEval) + ' 分</span>' : '') +
+                '</div>' +
+                '<div><strong>发出：</strong>' + escapeHtml(t.outboundText || "（媒体附件）") + (t.sticker?.filename ? (' <span class="pill">[' + escapeHtml(t.sticker.filename) + ']</span>') : '') + '</div>' +
+                '<div style="margin-top:2px; color:var(--text-secondary);"><strong>ClawBot 回复：</strong>' + escapeHtml(t.peerReply || "（等待/无回复）") + '</div>' +
+              '</div>';
+            }).join("") +
+          '</div>'
+        : "";
+
+      box.innerHTML = kpiHtml + covHtml + sugHtml + turnsHtml;
+    }
+
+    function renderClawbotArena(data) {
+      ARENA_STATE = data || {};
+      const bridge = data?.bridge || {};
+      const bBadge = document.getElementById("arenaBridgeBadge");
+      if (bBadge) {
+        bBadge.textContent = "clawbot-agy：" + (bridge.running ? ("在线" + (bridge.pid ? " PID " + bridge.pid : "")) : "未启动");
+        bBadge.className = "pill " + (bridge.running ? "ok" : "warn");
+      }
+      const rBadge = document.getElementById("arenaRouteBadge");
+      if (rBadge) {
+        rBadge.textContent = "路由：" + (bridge.route || "未配置");
+        rBadge.className = "pill " + (bridge.route ? "accent" : "");
+      }
+      const tBadge = document.getElementById("arenaTargetBadge");
+      if (tBadge) {
+        const bound = Boolean(data?.targetBound || bridge.bound);
+        tBadge.textContent = (data?.target || "微信 ClawBot") + (bound ? " · 已绑定" : " · 未绑定");
+        tBadge.className = "pill " + (bound ? "ok" : "warn");
+      }
+
+      renderArenaModalityLights(data?.modalities);
+
+      const sel = document.getElementById("arenaScenarioSelect");
+      const scenarios = Array.isArray(data?.scenarios) ? data.scenarios : [];
+      if (sel && scenarios.length) {
+        const prev = sel.value;
+        sel.innerHTML = scenarios.map((s) => '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.name || s.id) + '</option>').join("");
+        if (prev && scenarios.some((s) => s.id === prev)) sel.value = prev;
+        updateArenaScenarioHint();
+      }
+
+      const activeRun = data?.activeRun || null;
+      renderArenaRuns(activeRun, data?.recentRuns || []);
+      if (activeRun) {
+        if (!ARENA_POLL_TIMER) startArenaPolling();
+      } else {
+        stopArenaPolling();
+      }
+    }
+
+    async function loadClawbotArenaStatus(notify = false) {
+      try {
+        const { status, data } = await apiJson("/api/clawbot-arena");
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "无法读取 ClawBot 对抗状态");
+        }
+        renderClawbotArena(data);
+        if (notify) showToast("已刷新 ClawBot 对抗训练状态");
+      } catch (err) {
+        stopArenaPolling();
+        if (notify) showToast("读取失败：" + (err?.message || err));
+      }
+    }
+
+    async function bindClawbotArena() {
+      const btn = document.getElementById("arenaBindBtn");
+      const target = String(document.getElementById("arenaTargetInput")?.value || "微信 ClawBot").trim() || "微信 ClawBot";
+      if (btn) btn.disabled = true;
+      try {
+        const { status, data } = await apiJson("/api/clawbot-arena/bind", {
+          method: "POST",
+          body: JSON.stringify({ target, startBridge: true }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "绑定或拉起守护失败");
+        }
+        renderClawbotArena(data);
+        showToast("已完成 ClawBot 绑定与守护检测");
+      } catch (err) {
+        showToast("绑定失败：" + (err?.message || err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function startClawbotArena() {
+      const target = String(document.getElementById("arenaTargetInput")?.value || "微信 ClawBot").trim() || "微信 ClawBot";
+      const mode = document.getElementById("arenaModeSelect")?.value || "simulated";
+      const confirmSend = Boolean(document.getElementById("arenaConfirmSend")?.checked);
+      if (mode === "live" && !confirmSend) {
+        showToast("实机模式请先勾选发送确认框");
+        return;
+      }
+      const maxRaw = parseInt(document.getElementById("arenaMaxRounds")?.value || "5", 10);
+      const maxRounds = Math.min(20, Math.max(1, Number.isFinite(maxRaw) ? maxRaw : 5));
+      const coolRaw = parseFloat(document.getElementById("arenaCooldownSeconds")?.value || "3");
+      const cooldownSeconds = Math.max(0, Number.isFinite(coolRaw) ? coolRaw : 3);
+      const scenarioId = document.getElementById("arenaScenarioSelect")?.value || "living_human_banter";
+      const modalities = [];
+      if (document.getElementById("arenaModText")?.checked) modalities.push("text");
+      if (document.getElementById("arenaModSticker")?.checked) modalities.push("sticker");
+      if (document.getElementById("arenaModVoice")?.checked) modalities.push("voice");
+      if (document.getElementById("arenaModVideo")?.checked) modalities.push("video");
+      if (!modalities.length) {
+        showToast("请至少勾选一种对抗模态");
+        return;
+      }
+      const videoPath = String(document.getElementById("arenaVideoPath")?.value || "").trim();
+      const openingText = String(document.getElementById("arenaOpeningText")?.value || "").trim();
+
+      const startBtn = document.getElementById("arenaStartBtn");
+      if (startBtn) startBtn.disabled = true;
+      try {
+        const { status, data } = await apiJson("/api/clawbot-arena/start", {
+          method: "POST",
+          body: JSON.stringify({
+            target,
+            mode,
+            confirmSend,
+            maxRounds,
+            cooldownSeconds,
+            scenarioId,
+            modalities,
+            videoPath,
+            openingText,
+            asyncRun: true,
+          }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "启动对抗训练失败");
+        }
+        startArenaPolling();
+        await loadClawbotArenaStatus(false);
+        showToast("已启动 ClawBot 多模态对抗训练");
+      } catch (err) {
+        if (startBtn) startBtn.disabled = false;
+        showToast("启动失败：" + (err?.message || err));
+      }
+    }
+
+    async function stopClawbotArena() {
+      try {
+        const { status, data } = await apiJson("/api/clawbot-arena/stop", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "熔断停止失败");
+        }
+        showToast("已触发熔断停止信号");
+        await loadClawbotArenaStatus(false);
+      } catch (err) {
+        showToast("停止失败：" + (err?.message || err));
+      }
+    }
+
+    /* ---------- 实时消息动态流 · Layer 1 读平面 ---------- */
+    let RP_LAYER_FILTER = "all";
+    let RP_POLL_TIMER = null;
+
+    function setReadPlaneLayerFilter(layer, btn) {
+      RP_LAYER_FILTER = String(layer || "all");
+      document.querySelectorAll("#rpFilterPills .filter-pill").forEach((el) => {
+        const active = el.dataset.rpLayer === RP_LAYER_FILTER;
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-pressed", String(active));
+      });
+      loadReadPlaneFeed(false);
+    }
+
+    function _setRpPill(id, label, active) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = label;
+      el.className = "hosting-badge " + (active ? "on" : "off");
+    }
+
+    function _formatRpTs(tsVal) {
+      if (tsVal === null || tsVal === undefined || tsVal === "") return "";
+      if (typeof tsVal === "number" || /^\d+(\.\d+)?$/.test(String(tsVal).trim())) {
+        const num = Number(tsVal);
+        const ms = num > 1e12 ? num : num * 1000;
+        const d = new Date(ms);
+        if (!Number.isNaN(d.getTime())) {
+          return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        }
+      }
+      const s = String(tsVal);
+      const d = new Date(s);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      }
+      return s.slice(11, 19) || s.slice(0, 19);
+    }
+
+    function renderReadPlanePills(rp) {
+      const layers = Array.isArray(rp?.layers) ? rp.layers : [];
+      const findLayer = (name) => layers.find((l) => l && l.name === name) || {};
+      const l0 = findLayer("wal_watcher");
+      const l1w = findLayer("whale_webhook");
+      const l1s = findLayer("local_sqlite");
+      const l2 = findLayer("vision_daemon");
+
+      _setRpPill("rpPillL0", "L0 WAL" + (l0.available ? " ✓" : ""), Boolean(l0.available));
+      _setRpPill("rpPillL1Webhook", "L1 Webhook" + (l1w.available ? " ✓" : ""), Boolean(l1w.available));
+      _setRpPill(
+        "rpPillL1Sqlite",
+        "L1 SQLite" + (l1s.available ? " ✓" : (rp?.sqliteConfigured ? " (已配)" : "")),
+        Boolean(l1s.available)
+      );
+      _setRpPill("rpPillL2", "L2 小窗" + (l2.available ? " ✓" : ""), Boolean(l2.available));
+
+      const meta = document.getElementById("rpSummaryMeta");
+      if (meta) {
+        meta.textContent = rp?.layer1Active ? "Layer 1 零UI 通道在线" : "Layer 2 小窗保底 · 可接 Webhook / SQLite";
+      }
+      const dirInput = document.getElementById("rpSqliteDirInput");
+      if (dirInput && rp?.sqliteDir && !dirInput.value) {
+        dirInput.value = rp.sqliteDir;
+      }
+    }
+
+    function renderReadPlaneFeed(items) {
+      const box = document.getElementById("readPlaneFeedList");
+      if (!box) return;
+      if (!Array.isArray(items) || !items.length) {
+        box.innerHTML = '<div class="hosting-empty">暂无动态，可点击「⚡ 测一下 Layer 1 推流」验证实时链路。</div>';
+        return;
+      }
+      box.innerHTML = items.map((it) => {
+        const layerNum = Number(it.layer || 2);
+        const layerLabel = layerNum === 1 ? "Layer 1 零UI" : "Layer 2 小窗";
+        const roleLabel = it.role === "self" ? "我方" : "来信";
+        const who = escapeHtml(it.who || it.chatTitle || it.target || "未知会话");
+        const text = escapeHtml(it.text || "");
+        const tsStr = escapeHtml(_formatRpTs(it.ts));
+        const srcStr = escapeHtml(it.source || "");
+        return (
+          '<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:8px; background:var(--bg, #f8faf9);">' +
+            '<div style="min-width:0; flex:1;">' +
+              '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:2px;">' +
+                '<span class="hosting-badge ' + (layerNum === 1 ? "on" : "") + '" style="font-size:11px; padding:1px 7px;">' + layerLabel + '</span>' +
+                '<span class="hosting-badge" style="font-size:11px; padding:1px 6px;">' + roleLabel + '</span>' +
+                '<strong>' + who + '</strong>' +
+                (srcStr ? '<span class="hosting-hint">' + srcStr + '</span>' : '') +
+              '</div>' +
+              '<div style="word-break:break-word; color:var(--text);">' + text + '</div>' +
+            '</div>' +
+            (tsStr ? '<span class="hosting-hint" style="white-space:nowrap;">' + tsStr + '</span>' : '') +
+          '</div>'
+        );
+      }).join("");
+    }
+
+    async function loadReadPlaneFeed(notify = false) {
+      try {
+        const url = "/api/recent-messages?limit=30&layer=" + encodeURIComponent(RP_LAYER_FILTER);
+        const { status, data } = await apiJson(url);
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "读取读平面动态失败");
+        }
+        renderReadPlanePills(data.readPlane || {});
+        renderReadPlaneFeed(data.items || []);
+        if (notify) showToast("已刷新实时消息动态（共 " + (data.total || 0) + " 条）");
+      } catch (err) {
+        if (notify) showToast("刷新失败：" + (err?.message || err));
+      }
+    }
+
+    async function testLayer1WebhookPush() {
+      const btn = document.getElementById("rpTestWebhookBtn");
+      if (btn) btn.disabled = true;
+      try {
+        const { status, data } = await apiJson("/api/read-plane/test-webhook", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "测试推流失败");
+        }
+        if (data.recent) {
+          renderReadPlanePills(data.recent.readPlane || {});
+          renderReadPlaneFeed(data.recent.items || []);
+        } else {
+          await loadReadPlaneFeed(false);
+        }
+        showToast("Layer 1 推流自检成功");
+      } catch (err) {
+        showToast("推流测试失败：" + (err?.message || err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function saveLayer1SqliteDir() {
+      const dbDir = String(document.getElementById("rpSqliteDirInput")?.value || "").trim();
+      const table = String(document.getElementById("rpSqliteTableInput")?.value || "messages").trim() || "messages";
+      if (!dbDir) {
+        showToast("请先填写明文 SQLite 镜像目录路径");
+        return;
+      }
+      try {
+        const { status, data } = await apiJson("/api/read-plane/sqlite", {
+          method: "POST",
+          body: JSON.stringify({ db_dir: dbDir, table }),
+        });
+        if (status === 403 || !data?.ok) {
+          throw new Error(data?.error || "配置失败");
+        }
+        renderReadPlanePills(data.readPlane || {});
+        await loadReadPlaneFeed(false);
+        showToast("已绑定只读 SQLite 镜像库");
+      } catch (err) {
+        showToast("配置失败：" + (err?.message || err));
+      }
+    }
+
+    if (!RP_POLL_TIMER) {
+      RP_POLL_TIMER = setInterval(() => {
+        if (typeof ACTIVE_TAB !== "undefined" && ACTIVE_TAB === "monitor" && !document.hidden) {
+          loadReadPlaneFeed(false);
+        }
+      }, 5000);
     }
   </script>
 </body>

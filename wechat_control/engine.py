@@ -56,6 +56,7 @@ from .multi_window_scheduler import MultiWindowScheduler
 from .omni_channels import OmniChannelHub
 from .playbook_trainer import SelfTrainingPlaybookEngine
 from .realtime_monitor import _looks_like_timestamp, WeChatRealtimeMonitor
+from .read_plane import get_webhook_backend
 from .sales_crm_hub import WeChatSalesCRMHub
 from .soul_memory_profiler import SoulMemoryProfiler
 from .supervisor_eval import SupervisorEvalEngine, is_blocked_outbound_directive
@@ -70,6 +71,13 @@ from .tenant_profile import (
     load_sales_pack,
 )
 from .ui_schema import WeChatUIProtocolNavigator
+from .clawbot_arena import (
+    ClawBotAdversarialArena,
+    _real_user_home,
+    resolve_ffmpeg_bin,
+    start_clawbot_bridge,
+)
+from .whalegirl_humanizer import HumanizerStudioStore, default_stickers_dir
 from .io_utils import atomic_write_json
 from .safety import (
     AntiBanGuard,
@@ -138,6 +146,28 @@ def _is_bogus_ocr_target(name: Any) -> bool:
     if raw.startswith(("把 ", "用 ", "给 ", "有具体", "长按鼠标", "哟，", "©", "@*")):
         return True
     return False
+
+
+_CHAT_AI_BADGE_RE = re.compile(r"(?:\s*(?:\[ai\]|\(ai\)|（ai）)|\s+ai)$", re.IGNORECASE)
+
+
+def _chat_titles_equivalent(a: str, b: str) -> bool:
+    """Compare WeChat chat titles tolerating whitespace and trailing AI badges."""
+    def _variants(raw: str) -> set[str]:
+        norm = normalize_chat_name(raw).strip()
+        if not norm:
+            return set()
+        out: set[str] = set()
+        for item in (norm, _CHAT_AI_BADGE_RE.sub("", norm).strip()):
+            if not item:
+                continue
+            out.add(item.casefold())
+            out.add(re.sub(r"\s+", "", item).casefold())
+        return out
+
+    va = _variants(a)
+    vb = _variants(b)
+    return bool(va and vb and (va & vb))
 
 
 def _is_allowlist_display_match(title: str, target: str) -> bool:
@@ -514,6 +544,25 @@ class WeChatControlEngine:
         else:
             resolved_tenant_dir = DEFAULT_ROOT / "config"
 
+        self.data_dir = (
+            resolved_tenant_dir.parent
+            if resolved_tenant_dir.name == "config"
+            else resolved_tenant_dir
+        )
+        env_stickers = os.environ.get("WECHAT_STICKERS_DIR", "").strip()
+        if env_stickers:
+            resolved_stickers_dir = Path(env_stickers).expanduser()
+        elif (self.data_dir / "stickers").is_dir():
+            resolved_stickers_dir = self.data_dir / "stickers"
+        elif self.data_dir == DEFAULT_ROOT and default_stickers_dir().is_dir():
+            resolved_stickers_dir = default_stickers_dir()
+        else:
+            resolved_stickers_dir = self.data_dir / "stickers"
+        self.humanizer_studio = HumanizerStudioStore(
+            self.data_dir / "config" / "humanizer_studio.json",
+            stickers_dir=resolved_stickers_dir,
+        )
+
         self.tenant = TenantProfileStore(
             resolved_tenant_dir / "tenant_profile.json",
             bundle_root=self.bundle_root,
@@ -563,7 +612,11 @@ class WeChatControlEngine:
             resolved_personas = Path(auth_file_path).parent / "personas.json"
         else:
             resolved_personas = DEFAULT_PERSONAS_FILE
-        self.personas = PersonaSwitchEngine(resolved_personas, model_hub=self.models)
+        self.personas = PersonaSwitchEngine(
+            resolved_personas,
+            model_hub=self.models,
+            humanizer_studio=self.humanizer_studio,
+        )
 
         env_mon_state = os.environ.get("WECHAT_PLUGIN_MONITOR_STATE")
         if monitor_state_path:
@@ -709,6 +762,10 @@ class WeChatControlEngine:
             knowledge_store=self.knowledge,
             sync_path=resolved_reports / "botstudio_coevolution_sync.json",
         )
+        self.clawbot_arena = ClawBotAdversarialArena(
+            self,
+            store_path=resolved_reports / "clawbot_arena_runs.json",
+        )
         self.border_overlay_state = self._workos_state["borderOverlay"]
         # 托管自动恢复：上次异常退出（enabled=true 未走 stop）时重启引擎恢复托管。
         # fail-closed：授权被撤销则不恢复，只落审计。
@@ -743,6 +800,7 @@ class WeChatControlEngine:
         "send-sticker",
         "paste-image",
         "paste-audio",
+        "paste-file",
         "press-key",
         "join-tencent-meeting",
         "voice-call",
@@ -976,6 +1034,7 @@ class WeChatControlEngine:
             "send-sticker",
             "paste-image",
             "paste-audio",
+            "paste-file",
             "join-tencent-meeting",
             "voice-call",
         ) and not is_dry_run and not is_voice_status
@@ -1465,6 +1524,7 @@ class WeChatControlEngine:
         manual_trigger: bool = False,
         ignore_human_guard: bool = False,
         force_retry: bool = False,
+        is_test_contact: bool = False,
     ) -> Dict[str, Any]:
         """Safely execute or dry-run the WeChat send state machine.
 
@@ -1499,8 +1559,11 @@ class WeChatControlEngine:
             return res
 
         is_test_contact = bool(
-            hasattr(self, "supervisor_eval")
-            and self.supervisor_eval.is_test_contact(clean_target)
+            is_test_contact
+            or (
+                hasattr(self, "supervisor_eval")
+                and self.supervisor_eval.is_test_contact(clean_target)
+            )
         )
         if (not is_test_contact) and is_blocked_outbound_directive(text):
             res = {
@@ -1650,33 +1713,16 @@ class WeChatControlEngine:
         )
         with bypass_ctx:
             matched_title = clean_target
-            if not skip_navigation:
-                nav = self.inspector.select_session(clean_target)
-                if not nav.get("ok"):
-                    self.dedup.rollback(fp)
-                    res = {
-                        "ok": False,
-                        "status": "target_navigation_failed",
-                        "retryable": True,
-                        "target": clean_target,
-                        "navigation": nav,
-                        "error": nav.get("error", f"Failed to navigate to {clean_target!r}."),
-                    }
-                    self.audit.log("send_text", "target_navigation_failed", res)
-                    return res
-                matched_title = str(nav.get("matchedTitle") or clean_target)
-
-            # Live or silent-UI verification via native binary
             native_args = ["paste-and-verify", "--text", text]
             effective_wid: Optional[int] = None
+            popout_win = None
             if expected_window_id is not None:
                 native_args += ["--review-window", str(expected_window_id), "--review-title", clean_target]
                 effective_wid = int(expected_window_id)
             else:
-                popout_win = None
                 if target_window_id is not None:
                     effective_wid = int(target_window_id)
-                elif skip_navigation and hasattr(self, "inspector"):
+                elif hasattr(self, "inspector"):
                     try:
                         popout_win = self.inspector.find_popout_window(clean_target, app="all")
                         if popout_win and popout_win.get("windowID"):
@@ -1684,10 +1730,23 @@ class WeChatControlEngine:
                     except Exception:
                         popout_win = None
                 if effective_wid is not None:
-                    native_args += ["--window-id", str(effective_wid)]
-                    pw_title = str((popout_win or {}).get("title") or "").strip()
-                    if pw_title:
-                        native_args += ["--window-title", pw_title]
+                    matched_title = str((popout_win or {}).get("title") or clean_target).strip() or clean_target
+                    native_args += ["--window-id", str(effective_wid), "--window-title", matched_title]
+                elif not skip_navigation:
+                    nav = self.inspector.select_session(clean_target)
+                    if not nav.get("ok"):
+                        self.dedup.rollback(fp)
+                        res = {
+                            "ok": False,
+                            "status": "target_navigation_failed",
+                            "retryable": True,
+                            "target": clean_target,
+                            "navigation": nav,
+                            "error": nav.get("error", f"Failed to navigate to {clean_target!r}."),
+                        }
+                        self.audit.log("send_text", "target_navigation_failed", res)
+                        return res
+                    matched_title = str(nav.get("matchedTitle") or clean_target)
             if will_send:
                 native_args.append("--send")
             else:
@@ -1697,6 +1756,22 @@ class WeChatControlEngine:
             lease_token: Optional[str] = None
             try:
                 lease_token = self.write_lease.acquire()
+            except (WritePlaneFusedError, TimeoutError) as exc:
+                self.dedup.rollback(fp)
+                reason = "write_lease_fused" if isinstance(exc, WritePlaneFusedError) else "write_lease_timeout"
+                status = "blocked_account_guard" if isinstance(exc, WritePlaneFusedError) else "write_lease_timeout"
+                res = {
+                    "ok": False,
+                    "status": status,
+                    "reason": reason,
+                    "retryable": True,
+                    "target": clean_target,
+                    "fingerprint": fp,
+                    "error": str(exc),
+                }
+                self.audit.log("send_text", status, res)
+                return res
+            try:
                 native_res = self._run_native(native_args, timeout=25.0)
             finally:
                 if lease_token is not None:
@@ -1925,14 +2000,7 @@ class WeChatControlEngine:
         if not guard.is_allowed(clean_target):
             return {"ok": False, "status": "blocked_whitelist", "error": "该会话不在允许发送的范围内。"}
 
-        key = (os.environ.get("DOUBAO_VOICE_API_KEY") or os.environ.get("BOT_STUDIO_VOICE_API_KEY") or "").strip()
-        if not key:
-            try:
-                key_path = os.environ.get("BOT_STUDIO_VOICE_API_KEY_FILE")
-                key = (Path(key_path).expanduser() if key_path else
-                       Path.home() / "Library/Application Support/openbot/seeduplex-voice.key").read_text(encoding="utf-8").strip()
-            except OSError:
-                key = ""
+        key = self._resolve_voice_key()
         if not key:
             return {"ok": False, "status": "doubao_voice_not_configured", "error": "当前 Mac 未配置豆包实时语音 Key。"}
         if self._run_native(["status"], timeout=4).get("audioAttachmentProtocol") != 1:
@@ -1985,25 +2053,65 @@ class WeChatControlEngine:
             # The operator confirmed this action in the console. The native driver
             # still verifies the selected chat, compose field and attachment.
             with self.bypass_human_guard(True):
-                nav = self.inspector.select_session(clean_target)
-                if nav.get("ok"):
-                    matched = str(nav.get("matchedTitle") or "").strip()
-                    if normalize_chat_name(matched) == normalize_chat_name(clean_target):
-                        native = self._run_native([
-                            "paste-audio", "--audio", str(audio), "--chat-title", matched,
-                        ], timeout=15)
-                        sent = bool(native.get("ok") and native.get("sent"))
-                        result.update(ok=sent, sent=sent, status="sent" if sent else native.get("error_code", "native_error"),
-                                      error=native.get("error"))
-                    else:
-                        result["error"] = "微信显示的会话名与所选会话不一致。"
+                popout_win = None
+                if hasattr(self, "inspector") and hasattr(self.inspector, "find_popout_window"):
+                    try:
+                        popout_win = self.inspector.find_popout_window(clean_target, app="all")
+                    except Exception:
+                        popout_win = None
+                pop_title = str((popout_win or {}).get("title") or "").strip()
+                pop_wid = (popout_win or {}).get("windowID")
+                if pop_wid and _chat_titles_equivalent(pop_title, clean_target):
+                    matched = pop_title or clean_target
+                    native = self._run_native([
+                        "paste-audio",
+                        "--audio",
+                        str(audio),
+                        "--chat-title",
+                        matched,
+                        "--window-id",
+                        str(int(pop_wid)),
+                        "--window-title",
+                        matched,
+                    ], timeout=15)
+                    sent = bool(native.get("ok") and native.get("sent"))
+                    result.update(
+                        ok=sent,
+                        sent=sent,
+                        status="sent" if sent else native.get("error_code", "native_error"),
+                        error=native.get("error"),
+                        windowID=int(pop_wid),
+                    )
                 else:
-                    result["error"] = nav.get("error") or "没有找到要发送的微信会话。"
+                    nav = self.inspector.select_session(clean_target)
+                    if nav.get("ok"):
+                        matched = str(nav.get("matchedTitle") or "").strip()
+                        if _chat_titles_equivalent(matched, clean_target):
+                            native = self._run_native([
+                                "paste-audio", "--audio", str(audio), "--chat-title", matched,
+                            ], timeout=15)
+                            sent = bool(native.get("ok") and native.get("sent"))
+                            result.update(ok=sent, sent=sent, status="sent" if sent else native.get("error_code", "native_error"),
+                                          error=native.get("error"))
+                        else:
+                            result["error"] = "微信显示的会话名与所选会话不一致。"
+                    else:
+                        result["error"] = nav.get("error") or "没有找到要发送的微信会话。"
             if result["status"] in {"target_navigation_failed", "audio_input_unavailable", "audio_draft_present",
                                     "audio_target_changed", "ax_permission_denied", "invalid_audio", "clipboard_write_failed"}:
                 self.dedup.rollback(fingerprint)
             self.audit.log("send_voice_attachment", result["status"], result)
             return result
+
+    def _is_target_allowed_with_bindings(self, clean_target: str) -> bool:
+        guard = self.allowlist
+        if not guard.enabled:
+            return True
+        merged = list(guard.list_allowed()) + list(self.bindings.bound_targets())
+        expanded = GroupAllowlistGuard(merged)
+        if expanded.is_allowed(clean_target):
+            return True
+        return any(_chat_titles_equivalent(t, clean_target) for t in merged if str(t or "").strip())
 
     def send_image(
         self,
@@ -2028,7 +2136,7 @@ class WeChatControlEngine:
 
         will_send = (not dry_run) and bool(confirm_send)
         self._require("send_text_live" if will_send else "send_text_dry_run")
-        if self.allowlist.enabled and not self.allowlist.is_allowed(clean_target):
+        if not self._is_target_allowed_with_bindings(clean_target):
             return {
                 "ok": False,
                 "status": "blocked_allowlist",
@@ -2118,6 +2226,170 @@ class WeChatControlEngine:
         if native_res.get("blockedByHumanGuard") or native_res.get("error_code") in ("human_input_active", "human_keyboard_active"):
             res["blockedByHumanGuard"] = True
         self.audit.log("send_image", status, res)
+        return res
+
+    def _resolve_voice_key(self) -> str:
+        env_key = (os.environ.get("DOUBAO_VOICE_API_KEY") or os.environ.get("BOT_STUDIO_VOICE_API_KEY") or "").strip()
+        if env_key:
+            return env_key
+        key_file_env = os.environ.get("BOT_STUDIO_VOICE_API_KEY_FILE", "").strip()
+        candidates: List[Path] = []
+        if key_file_env:
+            candidates.append(Path(key_file_env).expanduser())
+        else:
+            rel = Path("Library/Application Support/openbot/seeduplex-voice.key")
+            candidates.append(Path.home() / rel)
+            real_home = _real_user_home()
+            if real_home / rel not in candidates:
+                candidates.append(real_home / rel)
+        for cand in candidates:
+            try:
+                if cand.is_file():
+                    val = cand.read_text(encoding="utf-8").strip()
+                    if val:
+                        return val
+            except OSError:
+                continue
+        return ""
+
+    def _voice_key_exists(self) -> bool:
+        return bool(self._resolve_voice_key())
+
+    def send_video(
+        self,
+        target: str,
+        video_path: str,
+        *,
+        caption: str = "",
+        dry_run: bool = True,
+        confirm_send: bool = False,
+        skip_navigation: bool = False,
+        target_window_id: Optional[int] = None,
+        manual_trigger: bool = False,
+        ignore_human_guard: bool = False,
+    ) -> Dict[str, Any]:
+        """Paste and send a video/media file directly into WeChat via native `paste-file`."""
+        clean_target = str(target or "").strip()
+        if not clean_target:
+            return {"ok": False, "error": "Target contact is required."}
+        vid_file = Path(str(video_path or "").strip())
+        if not vid_file.is_file():
+            return {"ok": False, "error_code": "file_not_found", "error": f"Video not found: {vid_file}"}
+
+        will_send = (not dry_run) and bool(confirm_send)
+        self._require("send_text_live" if will_send else "send_text_dry_run")
+        if not self._is_target_allowed_with_bindings(clean_target):
+            return {
+                "ok": False,
+                "status": "blocked_allowlist",
+                "target": clean_target,
+                "error": f"Target {clean_target!r} is not in allowed contacts.",
+            }
+
+        if will_send:
+            blocked = self._check_human_guard_for_action(
+                manual_trigger=manual_trigger,
+                ignore_human_guard=ignore_human_guard,
+            )
+            if blocked is not None:
+                res = {
+                    "ok": False,
+                    "status": "paused_human_active",
+                    "blockedByHumanGuard": True,
+                    "retryable": True,
+                    "target": clean_target,
+                    "videoPath": str(vid_file),
+                    "humanGuard": blocked,
+                    "error": f"检测到人工正在操作键鼠，已暂停发送视频给 {clean_target!r}。",
+                }
+                self.audit.log("send_video", "paused_human_active", res)
+                return res
+            allowed, fingerprint, _ = self.dedup.check_and_record(clean_target, f"[视频附件] {vid_file.name}")
+            if not allowed:
+                return {
+                    "ok": False,
+                    "status": "duplicate_video_draft",
+                    "target": clean_target,
+                    "error": "刚处理过同一份视频附件，请先在微信里核对。",
+                }
+        else:
+            fingerprint = None
+
+        bypass_ctx = (
+            self.bypass_human_guard(True)
+            if (will_send and (manual_trigger or ignore_human_guard))
+            else nullcontext()
+        )
+        with bypass_ctx:
+            popout_win = None
+            effective_wid: Optional[int] = int(target_window_id) if target_window_id is not None else None
+            if effective_wid is None and hasattr(self, "inspector"):
+                try:
+                    popout_win = self.inspector.find_popout_window(clean_target, app="all")
+                    if popout_win and popout_win.get("windowID"):
+                        effective_wid = int(popout_win["windowID"])
+                except Exception:
+                    popout_win = None
+
+            if effective_wid is None and (not skip_navigation) and (not dry_run):
+                nav = self.inspector.select_session(clean_target)
+                if not nav.get("ok"):
+                    if fingerprint is not None:
+                        self.dedup.rollback(fingerprint)
+                    return {
+                        "ok": False,
+                        "status": "target_navigation_failed",
+                        "target": clean_target,
+                        "error": nav.get("error", f"Failed to navigate to {clean_target!r}."),
+                    }
+
+            args = ["paste-file", "--file", str(vid_file)]
+            if effective_wid is not None:
+                args += ["--window-id", str(effective_wid)]
+                pw_title = str((popout_win or {}).get("title") or "").strip()
+                if pw_title:
+                    args += ["--window-title", pw_title]
+            args.append("--send" if will_send else "--dry-run")
+
+            native_res = self._run_native(args, timeout=25.0)
+            vid_sent_ok = bool(native_res.get("ok")) and ((not will_send) or bool(native_res.get("sent")))
+            if not vid_sent_ok and fingerprint is not None:
+                self.dedup.rollback(fingerprint)
+
+            caption_res = None
+            if vid_sent_ok and will_send and str(caption or "").strip():
+                caption_res = self.send_text(
+                    clean_target,
+                    str(caption).strip(),
+                    dry_run=False,
+                    silent_mode=False,
+                    confirm_send=True,
+                    skip_navigation=True,
+                    target_window_id=effective_wid,
+                    manual_trigger=manual_trigger,
+                    ignore_human_guard=ignore_human_guard,
+                )
+
+        status = (
+            "sent"
+            if (will_send and vid_sent_ok)
+            else ("dry_run_ok" if native_res.get("ok") else native_res.get("error_code", "native_error"))
+        )
+        res = {
+            "ok": vid_sent_ok,
+            "status": status,
+            "target": clean_target,
+            "videoPath": str(vid_file),
+            "windowID": effective_wid,
+            "native": native_res,
+            **({"captionSend": caption_res} if caption_res is not None else {}),
+        }
+        if native_res.get("blockedByHumanGuard") or native_res.get("error_code") in (
+            "human_input_active",
+            "human_keyboard_active",
+        ):
+            res["blockedByHumanGuard"] = True
+        self.audit.log("send_video", status, res)
         return res
 
     def search_and_send_web_image(
@@ -3505,6 +3777,428 @@ class WeChatControlEngine:
                 reply_text=str(res.get("replyText") or ""),
             )
         return res
+
+    # ------------------------------------------------------------------
+    # WhaleGirl Humanizer Studio (Presets, Bubbles, Mood Stickers, Care)
+    # ------------------------------------------------------------------
+
+    def get_humanizer_studio(self) -> Dict[str, Any]:
+        return self.humanizer_studio.get_state()
+
+    def save_humanizer_studio(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        return self.humanizer_studio.update_settings(patch)
+
+    def preview_humanizer_reply(
+        self,
+        *,
+        incoming_text: str,
+        draft_reply: str = "",
+        target: str = "",
+        is_group: bool = False,
+        is_owner: bool = False,
+        settings_override: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        resolved_draft = str(draft_reply or "").strip()
+        if not resolved_draft and str(target or "").strip() and str(incoming_text or "").strip():
+            try:
+                kf_res = self.personas.generate_smart_reply(
+                    str(target).strip(),
+                    incoming_text,
+                    knowledge_store=self.knowledge,
+                    binding=self.bindings.get_binding(str(target).strip()),
+                    model_hub=self.models,
+                    use_llm=False,
+                )
+                resolved_draft = str(kf_res.get("replyText") or "").strip()
+            except Exception:
+                resolved_draft = ""
+        return self.humanizer_studio.preview_reply(
+            incoming_text=incoming_text,
+            draft_reply=resolved_draft,
+            target=target,
+            is_group=is_group,
+            is_owner=is_owner,
+            settings_override=settings_override,
+        )
+
+    def send_humanized_bubbles(
+        self,
+        target: str,
+        text_or_bubbles: Any,
+        *,
+        confirm_send: bool = False,
+        dry_run: bool = True,
+        mood: str = "neutral",
+        send_sticker: bool = False,
+        source: str = "hosting",
+        is_test_contact: bool = False,
+        manual_trigger: bool = False,
+    ) -> Dict[str, Any]:
+        """Send multi-bubble WeChat replies sequentially with optional mood sticker."""
+        bubbles: List[Dict[str, Any]] = []
+        if isinstance(text_or_bubbles, list):
+            for item in text_or_bubbles:
+                if isinstance(item, dict):
+                    txt = str(item.get("text") or "").strip()
+                    delay_ms = int(item.get("delayMs") or 0)
+                else:
+                    txt = str(item or "").strip()
+                    delay_ms = 0
+                if txt:
+                    bubbles.append({"text": txt, "delayMs": max(0, delay_ms)})
+        else:
+            bubbles = self.humanizer_studio.format_reply_bubbles(str(text_or_bubbles or ""))
+
+        if not bubbles:
+            return {
+                "ok": False,
+                "status": "rejected_empty_text",
+                "error": "Outgoing message text cannot be empty.",
+                "bubbles": [],
+                "sentCount": 0,
+                "source": source,
+            }
+
+        will_send = bool((not dry_run) and confirm_send)
+        results: List[Dict[str, Any]] = []
+        for idx, bubble in enumerate(bubbles):
+            if idx > 0 and will_send:
+                delay_s = min(2.0, max(0.0, float(bubble.get("delayMs") or 0) / 1000.0))
+                if delay_s > 0:
+                    time.sleep(delay_s)
+            res = self.send_text(
+                target,
+                str(bubble["text"]),
+                dry_run=dry_run,
+                silent_mode=dry_run,
+                confirm_send=confirm_send,
+                is_test_contact=(is_test_contact or idx > 0),
+                manual_trigger=manual_trigger,
+            )
+            results.append(res)
+            if not res.get("ok"):
+                return {
+                    "ok": False,
+                    "status": res.get("status") or "bubble_send_failed",
+                    "error": res.get("error"),
+                    "target": target,
+                    "bubbles": bubbles,
+                    "results": results,
+                    "sentCount": idx,
+                    "source": source,
+                }
+
+        sticker_matched: Optional[Dict[str, str]] = None
+        sticker_result: Optional[Dict[str, Any]] = None
+        sticker_enabled = bool(self.humanizer_studio.get_settings().get("stickerMoodEnabled", True))
+        if send_sticker and sticker_enabled:
+            sticker_matched = self.humanizer_studio.stickers.select(
+                mood,
+                chat_id=target,
+                record_use=will_send,
+            )
+            if sticker_matched and Path(sticker_matched["path"]).is_file():
+                sticker_result = self.send_image(
+                    target,
+                    sticker_matched["path"],
+                    dry_run=dry_run,
+                    confirm_send=confirm_send,
+                )
+
+        return {
+            "ok": True,
+            "status": "sent" if will_send else "dry_run",
+            "target": target,
+            "bubbles": bubbles,
+            "results": results,
+            "sentCount": len(results),
+            "sticker": sticker_matched,
+            "stickerResult": sticker_result,
+            "source": source,
+        }
+
+    # ------------------------------------------------------------------
+    # ClawBot Adversarial Arena (Multi-modal Sparring & Co-evolution)
+    # ------------------------------------------------------------------
+
+    def get_clawbot_arena_status(self) -> Dict[str, Any]:
+        status = self.clawbot_arena.get_status()
+        stickers_inv = self.humanizer_studio.stickers.inventory()
+        sticker_count = int(stickers_inv.get("total") or 0)
+        ffmpeg_ready = bool(resolve_ffmpeg_bin())
+        status["modalities"] = {
+            "text": True,
+            "sticker": {"ready": sticker_count > 0, "count": sticker_count},
+            "voice": {"ready": self._voice_key_exists(), "provider": "doubao"},
+            "video": {"ready": ffmpeg_ready, "driver": "paste-file"},
+        }
+        target = str(status.get("target") or "微信 ClawBot").strip() or "微信 ClawBot"
+        watched = {normalize_chat_name(t).casefold() for t in (self.list_watched_contacts().get("watchedTargets") or [])}
+        status["targetBound"] = bool(
+            status.get("targetBound")
+            or self.bindings.get_binding(target) is not None
+            or normalize_chat_name(target).casefold() in watched
+        )
+        status["coevolution"] = self.coevolution.get_summary()
+        return status
+
+    def bind_clawbot_arena(
+        self,
+        *,
+        target: str = "微信 ClawBot",
+        start_bridge: bool = True,
+    ) -> Dict[str, Any]:
+        clean_target = str(target or "微信 ClawBot").strip() or "微信 ClawBot"
+        bind_res = self.watch_contact(clean_target, auto_start_hosting=False)
+        bridge_res = start_clawbot_bridge() if start_bridge else None
+        status = self.get_clawbot_arena_status()
+        status["bindResult"] = bind_res
+        if bridge_res is not None:
+            status["bridgeStartResult"] = bridge_res
+        return status
+
+    def start_clawbot_arena(self, **kwargs: Any) -> Dict[str, Any]:
+        return self.clawbot_arena.run_session(**kwargs)
+
+    def stop_clawbot_arena(self) -> Dict[str, Any]:
+        return self.clawbot_arena.stop()
+
+    # ------------------------------------------------------------------
+    # Read-Plane Status & Layer 1 Live Message Feed
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _coerce_ts_number(val: Any) -> float:
+        if isinstance(val, (int, float)):
+            num = float(val)
+            return num / 1000.0 if num > 1e12 else num
+        raw = str(val or "").strip()
+        if not raw:
+            return 0.0
+        try:
+            num = float(raw)
+            return num / 1000.0 if num > 1e12 else num
+        except ValueError:
+            pass
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+
+    def get_read_plane_status(self) -> Dict[str, Any]:
+        mon = getattr(self, "monitor", None)
+        if mon is not None and hasattr(mon, "get_read_plane_status") and callable(mon.get_read_plane_status):
+            try:
+                res = dict(mon.get_read_plane_status() or {})
+                res.setdefault("ok", True)
+                res.setdefault("webhookPath", "/webhook/wechat")
+                return res
+            except Exception:
+                pass
+
+        rp = getattr(mon, "read_plane", None) if mon is not None else None
+        layers: List[Dict[str, Any]] = []
+        if rp is not None and hasattr(rp, "health") and callable(rp.health):
+            try:
+                rp_health = rp.health() or {}
+                if isinstance(rp_health.get("layers"), list):
+                    layers = list(rp_health["layers"])
+            except Exception:
+                layers = []
+        if not layers:
+            try:
+                layers = [get_webhook_backend().health()]
+            except Exception:
+                layers = []
+        sqlite_entry = next((item for item in layers if item.get("name") == "local_sqlite"), {})
+        layer1_active = any(
+            int(item.get("layer", -1)) == 1 and bool(item.get("available"))
+            for item in layers
+        )
+        return {
+            "ok": True,
+            "layers": layers,
+            "priority": [str(item.get("name") or "") for item in layers if item.get("name")],
+            "layer1Active": layer1_active,
+            "webhookPath": "/webhook/wechat",
+            "sqliteConfigured": bool(sqlite_entry.get("configured")),
+            "sqliteDir": str(sqlite_entry.get("dbDir") or ""),
+        }
+
+    def get_recent_messages_feed(self, limit: int = 40, layer: str = "all") -> Dict[str, Any]:
+        capped = max(1, min(200, int(limit or 40)))
+        layer_norm = str(layer or "all").strip().lower()
+        raw_items: List[Dict[str, Any]] = []
+        mon = getattr(self, "monitor", None)
+
+        if mon is not None and hasattr(mon, "get_recent_feed") and callable(mon.get_recent_feed):
+            try:
+                raw_items.extend(mon.get_recent_feed(limit=capped, layer=layer_norm) or [])
+            except Exception:
+                pass
+
+        try:
+            wb = get_webhook_backend()
+            if hasattr(wb, "recent_messages") and callable(wb.recent_messages):
+                raw_items.extend(wb.recent_messages(limit=capped) or [])
+        except Exception:
+            pass
+
+        rp = getattr(mon, "read_plane", None) if mon is not None else None
+        if rp is not None and hasattr(rp, "recent_messages") and callable(rp.recent_messages):
+            try:
+                raw_items.extend(rp.recent_messages(limit=capped) or [])
+            except Exception:
+                pass
+
+        if hasattr(self, "clawbot_arena"):
+            try:
+                runs = (self.clawbot_arena.get_status() or {}).get("recentRuns") or []
+                for run in runs[-3:]:
+                    r_target = str(run.get("target") or "微信 ClawBot")
+                    for turn in (run.get("turns") or []):
+                        out_txt = str(turn.get("outboundPreview") or "").strip()
+                        if out_txt:
+                            raw_items.append({
+                                "ts": turn.get("finishedAt") or run.get("startedAt") or "",
+                                "who": r_target,
+                                "target": r_target,
+                                "chatTitle": r_target,
+                                "text": out_txt,
+                                "role": "self",
+                                "layer": 2,
+                                "source": f"arena:{turn.get('modality', 'text')}",
+                                "msgId": f"{run.get('runId', '')}:{turn.get('round', '')}:out",
+                                "modality": str(turn.get("modality") or "text"),
+                            })
+                        peer_txt = str(turn.get("peerReply") or "").strip()
+                        if peer_txt:
+                            raw_items.append({
+                                "ts": turn.get("finishedAt") or run.get("finishedAt") or "",
+                                "who": r_target,
+                                "target": r_target,
+                                "chatTitle": r_target,
+                                "text": peer_txt,
+                                "role": "user",
+                                "layer": 2,
+                                "source": "arena:peer",
+                                "msgId": f"{run.get('runId', '')}:{turn.get('round', '')}:peer",
+                            })
+            except Exception:
+                pass
+
+        if mon is not None and hasattr(mon, "state_summary") and callable(mon.state_summary):
+            try:
+                summary = mon.state_summary() or {}
+                contacts = summary.get("contacts") or {}
+                if isinstance(contacts, dict):
+                    for name, info in contacts.items():
+                        if not isinstance(info, dict):
+                            continue
+                        preview = str(info.get("lastSeenPreview") or "").strip()
+                        if not preview:
+                            continue
+                        src = str(info.get("lastReadSource") or "ocr_window")
+                        inferred_layer = 1 if src in {"whale_webhook", "local_sqlite"} else 2
+                        raw_items.append({
+                            "ts": info.get("lastLayer1At") or info.get("lastSeenAt") or info.get("updatedAt") or "",
+                            "who": str(name),
+                            "target": str(name),
+                            "chatTitle": str(name),
+                            "text": preview,
+                            "role": "user",
+                            "layer": inferred_layer,
+                            "source": src,
+                            "msgId": str(info.get("lastLayer1MsgId") or ""),
+                        })
+            except Exception:
+                pass
+
+        normalized: List[Dict[str, Any]] = []
+        seen_keys: set[Tuple[Any, ...]] = set()
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or item.get("preview") or "").strip()
+            if not text:
+                continue
+            item_layer = int(item.get("layer") or (1 if item.get("source") in {"whale_webhook", "local_sqlite"} else 2))
+            if layer_norm in {"1", "layer1"} and item_layer != 1:
+                continue
+            if layer_norm in {"2", "layer2"} and item_layer != 2:
+                continue
+            source = str(item.get("source") or ("whale_webhook" if item_layer == 1 else "ocr_window"))
+            msg_id = str(item.get("msgId") or item.get("msg_id") or "").strip()
+            who = str(item.get("who") or item.get("sender") or item.get("chatTitle") or item.get("target") or "未知会话").strip()
+            ts_val = item.get("ts") or ""
+            dedup_key = (source, msg_id) if msg_id else (item_layer, who, text[:120], str(ts_val)[:19])
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            ts_num = self._coerce_ts_number(ts_val)
+            normalized.append({
+                "ts": ts_val,
+                "_tsNum": ts_num,
+                "who": who,
+                "target": str(item.get("target") or who),
+                "chatTitle": str(item.get("chatTitle") or item.get("target") or who),
+                "account": str(item.get("account") or ""),
+                "text": text,
+                "role": str(item.get("role") or "user"),
+                "layer": item_layer,
+                "source": source,
+                "msgId": msg_id,
+                **({"modality": item["modality"]} if item.get("modality") else {}),
+                **({"atMe": bool(item["atMe"])} if "atMe" in item else {}),
+            })
+
+        normalized.sort(key=lambda r: (r["_tsNum"], str(r.get("ts") or "")), reverse=True)
+        for item in normalized:
+            item.pop("_tsNum", None)
+        final_items = normalized[:capped]
+        return {
+            "ok": True,
+            "items": final_items,
+            "total": len(final_items),
+            "readPlane": self.get_read_plane_status(),
+        }
+
+    def configure_layer1_sqlite(self, db_dir: str, table: str = "messages") -> Dict[str, Any]:
+        raw_dir = str(db_dir or "").strip()
+        clean_table = str(table or "messages").strip() or "messages"
+        if not raw_dir:
+            return {"ok": False, "error_code": "missing_db_dir", "error": "请提供明文 SQLite 镜像目录路径。"}
+        path = Path(raw_dir).expanduser()
+        if not path.is_dir():
+            return {"ok": False, "error_code": "dir_not_found", "error": f"目录不存在：{path}"}
+
+        mon = getattr(self, "monitor", None)
+        rp = getattr(mon, "read_plane", None) if mon is not None else None
+        sqlite_backend = None
+        if rp is not None:
+            for attr in ("backends", "_backends"):
+                candidates = getattr(rp, attr, None)
+                if callable(candidates):
+                    candidates = candidates()
+                if isinstance(candidates, (list, tuple)):
+                    for b in candidates:
+                        if getattr(b, "name", "") == "local_sqlite" or hasattr(b, "reconfigure"):
+                            sqlite_backend = b
+                            break
+                if sqlite_backend is not None:
+                    break
+        if sqlite_backend is None or not hasattr(sqlite_backend, "reconfigure"):
+            return {
+                "ok": False,
+                "error_code": "local_sqlite_unavailable",
+                "error": "当前读平面未注册可重配的 LocalSQLiteReadBackend。",
+            }
+        health = sqlite_backend.reconfigure(db_dir=path, table=clean_table)
+        return {
+            "ok": True,
+            "health": health,
+            "readPlane": self.get_read_plane_status(),
+        }
 
     # ------------------------------------------------------------------
     # Magpie Multi-Provider & Multi-Model Hub

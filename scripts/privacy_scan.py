@@ -30,10 +30,10 @@ SCHEMA = "wechatbot-privacy-baseline/v1"
 
 # Roots relative to root. Missing roots are simply skipped.
 SOURCE_DIRS = [
-    "wechat_control", "tests", "scripts", "native", "bin", "docs", "market",
+    "wechat_control", "tests", "scripts", "native", "bin", "docs", "market", "market_packs",
     "vendor", "schemas", "skills", "config_templates", "openspec", "dist/botstudio-pages",
 ]
-RUNTIME_DIRS = ["logs", "config", "exports", "market_packs"]
+RUNTIME_DIRS = ["logs", "config", "exports"]
 ROOT_FILES = ["README.md", "pyproject.toml", "package.json", "plugin.manifest.json",
               "dsh.plugin.json", ".gitignore"]
 SKIP_PART_NAMES = {".git", "__pycache__", ".pytest_cache", "node_modules", ".venv", "venv"}
@@ -80,11 +80,12 @@ BINARY_PATTERNS: Dict[str, re.Pattern[bytes]] = {
 }
 
 
-def iter_files(root: Path) -> List[Tuple[str, Path]]:
+def iter_files(root: Path, *, include_runtime: bool = False) -> List[Tuple[str, Path]]:
     """Return (relative_posix_path, absolute_path) for every scannable text file."""
     found: List[Tuple[str, Path]] = []
     candidates: List[Path] = []
-    for rel in SOURCE_DIRS + RUNTIME_DIRS:
+    scan_dirs = SOURCE_DIRS + (RUNTIME_DIRS if include_runtime else [])
+    for rel in scan_dirs:
         p = root / rel
         if p.is_dir():
             candidates.extend(p.rglob("*"))
@@ -154,10 +155,10 @@ def iter_binaries(root: Path) -> List[Tuple[str, Path]]:
     return found
 
 
-def collect(root: Path) -> Tuple[Dict[str, Dict[str, int]], int]:
+def collect(root: Path, *, include_runtime: bool = False) -> Tuple[Dict[str, Dict[str, int]], int]:
     findings: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
     scanned = 0
-    for rel, path in iter_files(root):
+    for rel, path in iter_files(root, include_runtime=include_runtime):
         scanned += 1
         try:
             text = path.read_text(encoding="utf-8", errors="strict")
@@ -216,13 +217,15 @@ def main() -> int:
                         help="repository root directory (defaults to script parent's parent)")
     parser.add_argument("--no-baseline", action="store_true",
                         help="ignore baseline file and fail on any finding")
+    parser.add_argument("--include-runtime", action="store_true",
+                        help="also scan gitignored runtime directories (logs/, config/, exports/)")
     parser.add_argument("--refresh-baseline", action="store_true",
                         help="overwrite the baseline with current counts (counts only)")
     args = parser.parse_args()
 
     root = args.root.resolve()
     baseline_path = root / "scripts" / "privacy_baseline.json"
-    findings, scanned = collect(root)
+    findings, scanned = collect(root, include_runtime=bool(args.include_runtime))
     if args.refresh_baseline:
         save_baseline(baseline_path, findings)
         total = sum(sum(v.values()) for v in findings.values())

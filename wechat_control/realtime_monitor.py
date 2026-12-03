@@ -148,31 +148,222 @@ class WeChatRealtimeMonitor:
         self._last_read_cursor: Optional[str] = None
         self._occluded_this_cycle = False
 
-    def _consume_read_plane_events(self) -> None:
-        """Surface control events and advance the watermark before each poll cycle."""
+    def _consume_read_plane_events(self, *, include_layer0: bool = True) -> None:
+        """Surface Layer 0 control events (when enabled) and ingest Layer 1 inbound messages."""
         if not self.read_plane_enabled or self.read_plane is None:
             return
-        events = self.read_plane.poll_control_events(self._last_read_cursor)
-        for event in events:
-            tail = str(event.cursor or "").split(":", 1)[-1]
+        if include_layer0:
+            events = self.read_plane.poll_control_events(self._last_read_cursor)
+            for event in events:
+                tail = str(event.cursor or "").split(":", 1)[-1]
+                try:
+                    current = int(tail)
+                except ValueError:
+                    current = 0
+                try:
+                    previous = int(str(self._last_read_cursor or "").split(":", 1)[-1])
+                except ValueError:
+                    previous = 0
+                if current >= previous:
+                    self._last_read_cursor = event.cursor
+                if event.kind == "account_guard":
+                    self._append_event("account_guard", event.to_dict())
+                    lease = getattr(self.engine, "write_lease", None)
+                    if lease is not None and hasattr(lease, "fuse") and not getattr(lease, "is_fused", False):
+                        lease.fuse(account=event.account)
+                elif event.kind == "window_frozen":
+                    self._append_event("read_plane_degraded", event.to_dict())
+                    self._occluded_this_cycle = True
+
+        layer1_poller = getattr(self.read_plane, "poll_layer1_messages", None)
+        if not callable(layer1_poller):
+            return
+        l1_events = [ev for ev in (layer1_poller() or []) if getattr(ev, "kind", "") == "message"]
+        if not l1_events:
+            return
+
+        state = self._load_state()
+        recent_list = state.setdefault("layer1Recent", [])
+        if not isinstance(recent_list, list):
+            recent_list = []
+            state["layer1Recent"] = recent_list
+        seen_keys = {
+            (str(item.get("source") or ""), str(item.get("msgId") or ""))
+            for item in recent_list
+            if isinstance(item, dict) and item.get("msgId")
+        }
+
+        for event in l1_events:
+            self._append_event("layer1_inbound", event.to_dict())
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            chat_title = str(payload.get("chatTitle") or "")
+            sender = str(payload.get("sender") or "")
+            contact_key = str(chat_title or event.account or sender or "unknown")
+            text = str(payload.get("text") or "")
+            msg_id = str(event.msg_id or "")
+            source = str(event.source or "layer1")
+            entry = {
+                "ts": float(event.timestamp or time.time()),
+                "who": sender or str(event.account or contact_key),
+                "target": contact_key,
+                "chatTitle": chat_title,
+                "account": str(event.account or ""),
+                "text": text,
+                "role": "user",
+                "chatType": str(payload.get("chatType") or ""),
+                "source": source,
+                "layer": 1,
+                "msgId": msg_id,
+                "atMe": bool(payload.get("atMe", False)),
+            }
+            dedup_key = (source, msg_id)
+            if msg_id and dedup_key in seen_keys:
+                recent_list[:] = [
+                    it for it in recent_list
+                    if not (isinstance(it, dict) and (str(it.get("source") or ""), str(it.get("msgId") or "")) == dedup_key)
+                ]
+            if msg_id:
+                seen_keys.add(dedup_key)
+            recent_list.append(entry)
+
+            c_entry = self._contact_entry(state, contact_key)
+            c_entry["lastSeenPreview"] = text[:120]
+            c_entry["lastLayer1MsgId"] = msg_id
+            c_entry["lastLayer1At"] = _utc_iso_now()
+            c_entry["lastReadSource"] = source
+
+        state["layer1Recent"] = recent_list[-100:]
+        self._save_state(state)
+
+    def get_read_plane_status(self) -> Dict[str, Any]:
+        if not self.read_plane_enabled or self.read_plane is None:
+            return {
+                "enabled": False,
+                "layers": {},
+                "priority": [],
+                "layer1Active": False,
+                "webhookPath": "/webhook/wechat",
+                "sqliteConfigured": False,
+                "sqliteDir": "",
+                "lastCursor": self._last_read_cursor,
+            }
+        health = self.read_plane.health()
+        layers = health.get("layers") or {}
+        l1_webhook = layers.get("L1:whale_webhook") or {}
+        l1_sqlite = layers.get("L1:local_sqlite") or {}
+        sqlite_configured = bool(l1_sqlite.get("configured"))
+        sqlite_dir = str(l1_sqlite.get("dbDir") or "")
+        layer1_active = bool(
+            l1_webhook.get("lastEnqueueAt")
+            or (l1_webhook.get("counters") or {}).get("accepted")
+            or l1_sqlite.get("available")
+        )
+        return {
+            "enabled": True,
+            "layers": layers,
+            "priority": health.get("priority") or [],
+            "layer1Active": layer1_active,
+            "webhookPath": "/webhook/wechat",
+            "sqliteConfigured": sqlite_configured,
+            "sqliteDir": sqlite_dir,
+            "lastCursor": self._last_read_cursor,
+        }
+
+    @staticmethod
+    def _coerce_epoch(val: Any) -> float:
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, str) and val.strip():
             try:
-                current = int(tail)
+                return float(val)
             except ValueError:
-                current = 0
-            try:
-                previous = int(str(self._last_read_cursor or "").split(":", 1)[-1])
-            except ValueError:
-                previous = 0
-            if current >= previous:
-                self._last_read_cursor = event.cursor
-            if event.kind == "account_guard":
-                self._append_event("account_guard", event.to_dict())
-                lease = getattr(self.engine, "write_lease", None)
-                if lease is not None and hasattr(lease, "fuse") and not getattr(lease, "is_fused", False):
-                    lease.fuse(account=event.account)
-            elif event.kind == "window_frozen":
-                self._append_event("read_plane_degraded", event.to_dict())
-                self._occluded_this_cycle = True
+                try:
+                    return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    return 0.0
+        return 0.0
+
+    def get_recent_feed(self, limit: int = 40, layer: str = "all") -> List[Dict[str, Any]]:
+        cap = max(1, int(limit))
+        norm_layer = str(layer or "all").strip().lower()
+        want_l1 = norm_layer in ("all", "1", "l1", "layer1")
+        want_l2 = norm_layer in ("all", "2", "l2", "layer2")
+
+        items: List[Dict[str, Any]] = []
+        state = self._load_state()
+        if want_l1:
+            for item in state.get("layer1Recent") or []:
+                if isinstance(item, dict) and str(item.get("text") or "").strip():
+                    items.append(dict(item))
+            if self.read_plane is not None and hasattr(self.read_plane, "recent_messages"):
+                try:
+                    for item in self.read_plane.recent_messages(limit=cap) or []:
+                        if isinstance(item, dict) and str(item.get("text") or "").strip():
+                            items.append(dict(item))
+                except Exception:
+                    pass
+
+        if want_l2:
+            for ev in self.recent_events(limit=cap):
+                if not isinstance(ev, dict):
+                    continue
+                ev_type = str(ev.get("event") or "")
+                if ev_type == "layer1_inbound":
+                    continue
+                txt = str(ev.get("peerText") or ev.get("replyText") or ev.get("preview") or ev.get("text") or "").strip()
+                target = str(ev.get("target") or "").strip()
+                if not txt or not target:
+                    continue
+                items.append({
+                    "ts": self._coerce_epoch(ev.get("ts")),
+                    "who": str(ev.get("sender") or ("我方回复" if ev.get("replyText") else target)),
+                    "target": target,
+                    "chatTitle": target,
+                    "account": target,
+                    "text": txt,
+                    "role": "assistant" if ev.get("replyText") and not ev.get("peerText") else "user",
+                    "chatType": "",
+                    "source": ev_type or "vision_ocr",
+                    "layer": 2,
+                    "msgId": str(ev.get("sig") or ev.get("msgId") or ""),
+                })
+            for rec in (state.get("contacts") or {}).values():
+                if not isinstance(rec, dict):
+                    continue
+                preview = str(rec.get("lastSeenPreview") or "").strip()
+                target = str(rec.get("target") or "").strip()
+                if not preview or not target or rec.get("lastReadSource"):
+                    continue
+                items.append({
+                    "ts": self._coerce_epoch(rec.get("lastRepliedAt") or state.get("updatedAt")),
+                    "who": target,
+                    "target": target,
+                    "chatTitle": target,
+                    "account": target,
+                    "text": preview,
+                    "role": "user",
+                    "chatType": "",
+                    "source": "vision_ocr",
+                    "layer": 2,
+                    "msgId": str(rec.get("lastProcessedPeerSig") or ""),
+                })
+
+        deduped: List[Dict[str, Any]] = []
+        seen = set()
+        for item in sorted(items, key=lambda it: self._coerce_epoch(it.get("ts")), reverse=True):
+            msg_id = str(item.get("msgId") or "")
+            key = (str(item.get("source") or ""), msg_id) if msg_id else (
+                str(item.get("source") or ""),
+                str(item.get("target") or ""),
+                str(item.get("text") or ""),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(item)
+            if len(deduped) >= cap:
+                break
+        return deduped
 
     def _default_state(self) -> Dict[str, Any]:
         return {
@@ -189,6 +380,7 @@ class WeChatRealtimeMonitor:
                 "lastError": "",
             },
             "contacts": {},
+            "layer1Recent": [],
         }
 
     def _load_state(self) -> Dict[str, Any]:
@@ -199,6 +391,7 @@ class WeChatRealtimeMonitor:
             if isinstance(raw, dict):
                 raw.setdefault("daemon", self._default_state()["daemon"])
                 raw.setdefault("contacts", {})
+                raw.setdefault("layer1Recent", [])
                 return raw
         except Exception:
             pass

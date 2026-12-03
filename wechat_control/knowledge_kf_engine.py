@@ -25,6 +25,7 @@ from .humanizer_affect import (
     blend_persona_partitions,
     humanize_wechat_reply,
 )
+from .whalegirl_humanizer import build_expression_prompt_block
 
 DEFAULT_OPENBOT_KNOWLEDGE_DB = Path(
     os.environ.get("OPENBOT_KNOWLEDGE_DB")
@@ -1107,12 +1108,43 @@ class PersonaSwitchEngine:
         model_hub: Optional[Any] = None,
         *,
         affect_state_file: Optional[Path] = None,
+        humanizer_studio: Optional[Any] = None,
     ) -> None:
         self.personas_file = Path(personas_file)
         self.model_hub = model_hub
         default_affect_file = self.personas_file.parent.parent / "logs" / "affect_state.json"
         self.affect_engine = EuphoriaAffectEngine(affect_state_file or default_affect_file)
+        self.humanizer_studio = humanizer_studio
         self._ensure_seeded()
+
+    def _humanizer_enrichment(
+        self,
+        target: str,
+        incoming_text: str,
+        reply_text: str,
+    ) -> Dict[str, Any]:
+        if self.humanizer_studio is None:
+            return {
+                "bubbles": [{"text": reply_text, "delayMs": 0}] if reply_text else [],
+                "expressionSettings": None,
+                "stickerSuggestion": None,
+            }
+        expr_settings = self.humanizer_studio.get_settings()
+        bubbles = self.humanizer_studio.format_reply_bubbles(reply_text, expr_settings)
+        mood = self.humanizer_studio.stickers.detect_mood(
+            f"{incoming_text}\n{reply_text}",
+            roast_mode=bool(expr_settings.get("roastMode")),
+        )
+        sticker = (
+            self.humanizer_studio.stickers.select(mood, chat_id=target, record_use=False)
+            if expr_settings.get("stickerMoodEnabled")
+            else None
+        )
+        return {
+            "bubbles": bubbles,
+            "expressionSettings": expr_settings,
+            "stickerSuggestion": sticker,
+        }
 
     def _ensure_seeded(self) -> None:
         if not self.personas_file.exists():
@@ -1584,6 +1616,7 @@ class PersonaSwitchEngine:
                     generation_mode="empty_input_guard",
                     is_empty=True,
                 ),
+                **self._humanizer_enrichment(target, norm_in, template_text),
             }
         is_reply_check = any(
             kw in in_cf
@@ -1915,6 +1948,19 @@ class PersonaSwitchEngine:
                 "5) 严禁出现内部模块或调试词汇（如 FTS5、AXUIElement、RealtimeMessageMonitor、127.0.0.1:18788、信源标识、前置条件），不要 Markdown 格式或引号；遇未知/退款/投诉不编造。\n"
                 f"6) 总字数控制在 {target_chars} 字以内（上限 {max_chars} 字），自然收尾。"
             )
+            if self.humanizer_studio is not None:
+                try:
+                    expr_cfg = self.humanizer_studio.get_settings()
+                    expr_block = build_expression_prompt_block(
+                        expr_cfg,
+                        incoming_text=norm_in,
+                        is_group=is_group_chat,
+                        is_owner=bool(mem_ctx.get("isOwner")),
+                    )
+                    if expr_block:
+                        sys_prompt = f"{sys_prompt}\n\n{expr_block}"
+                except Exception:
+                    pass
             user_prompt = (
                 f"{speaker_hint}最近聊天参考：\n{recent_ctx}\n\n"
                 f"对方发来新消息：{norm_in}\n请像真人用微信聊天那样直接回复一句专业又自然的话："
@@ -2050,4 +2096,5 @@ class PersonaSwitchEngine:
                 generation_mode=generation_mode,
                 is_empty=False,
             ),
+            **self._humanizer_enrichment(target, norm_in, final_text),
         }

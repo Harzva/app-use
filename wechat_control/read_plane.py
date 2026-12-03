@@ -138,10 +138,11 @@ class WhaleWebhookReadBackend:
     ``(account, msg_id)``, enqueue into a thread-safe queue and expose via ``poll_events``.
     """
 
-    MAX_REPLAY = 1024
+    MAX_REPLAY = 512
 
     def __init__(self, *, dedup_ttl_seconds: float = WEBHOOK_DEDUP_TTL_SECONDS,
-                 now_fn: Callable[[], float] = time.time) -> None:
+                 now_fn: Callable[[], float] = time.time,
+                 store_path: Optional[Path] = None) -> None:
         self._queue: "queue.Queue[ReadEvent]" = queue.Queue(maxsize=4096)
         self._recent: deque = deque(maxlen=self.MAX_REPLAY)
         self._seen: Dict[Tuple[str, str], Tuple[float, str]] = {}
@@ -152,6 +153,98 @@ class WhaleWebhookReadBackend:
         self.dedup_ttl_seconds = max(0.0, float(dedup_ttl_seconds))
         self._counters = {"accepted": 0, "duplicate": 0, "ignored": 0, "invalid": 0}
         self._last_enqueue_at = 0.0
+        self.store_path: Optional[Path] = Path(store_path) if store_path else None
+        if self.store_path is not None:
+            self._load_store()
+
+    def _load_store(self) -> None:
+        if self.store_path is None or not self.store_path.is_file():
+            return
+        try:
+            lines = [ln.strip() for ln in self.store_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        except OSError:
+            return
+        for ln in lines[-self.MAX_REPLAY:]:
+            try:
+                raw = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            cursor = str(raw.get("cursor") or "")
+            account = str(raw.get("account") or "")
+            msg_id = str(raw.get("msgId") or raw.get("msg_id") or "")
+            payload = raw.get("payload") if isinstance(raw.get("payload"), dict) else {}
+            ts = float(raw.get("timestamp") or 0.0)
+            if not cursor or not account or not msg_id:
+                continue
+            ev = ReadEvent(
+                source=str(raw.get("source") or "whale_webhook"),
+                cursor=cursor,
+                account=account,
+                msg_id=msg_id,
+                layer=int(raw.get("layer") or 1),
+                kind=str(raw.get("kind") or "message"),
+                control=bool(raw.get("control", False)),
+                timestamp=ts or self._now(),
+                payload=payload,
+            )
+            self._recent.append(ev)
+            self._seen[(account, msg_id)] = (ev.timestamp, cursor)
+            self._watermarks[account] = cursor
+            self._next_cursor = max(self._next_cursor, _cursor_number(cursor))
+            self._last_enqueue_at = max(self._last_enqueue_at, ev.timestamp)
+
+    def _persist_event(self, event: ReadEvent) -> None:
+        if self.store_path is None:
+            return
+        try:
+            self.store_path.parent.mkdir(parents=True, exist_ok=True)
+            existing_count = 0
+            if self.store_path.is_file():
+                try:
+                    existing_count = sum(
+                        1 for ln in self.store_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+                    )
+                except OSError:
+                    existing_count = 0
+            if existing_count >= self.MAX_REPLAY:
+                tmp = self.store_path.with_name(f".{self.store_path.name}.{os.getpid()}.tmp")
+                lines = [json.dumps(ev.to_dict(), ensure_ascii=False) for ev in self._recent]
+                tmp.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+                os.replace(tmp, self.store_path)
+            else:
+                with self.store_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(event.to_dict(), ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _event_to_feed_item(event: ReadEvent) -> Dict[str, Any]:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        chat_title = str(payload.get("chatTitle") or "")
+        sender = str(payload.get("sender") or "")
+        account = str(event.account or payload.get("account") or "")
+        return {
+            "ts": float(event.timestamp),
+            "who": sender or account,
+            "target": chat_title or account,
+            "chatTitle": chat_title,
+            "account": account,
+            "text": str(payload.get("text") or ""),
+            "role": "user",
+            "chatType": str(payload.get("chatType") or ""),
+            "source": "whale_webhook",
+            "layer": 1,
+            "msgId": str(event.msg_id or ""),
+            "atMe": bool(payload.get("atMe", False)),
+        }
+
+    def recent_messages(self, limit: int = 30) -> List[Dict[str, Any]]:
+        cap = max(1, int(limit))
+        with self._lock:
+            items = [self._event_to_feed_item(ev) for ev in reversed(self._recent)]
+        return items[:cap]
 
     def enqueue(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Accept one webhook body. Duplicate msg_ids return an explicit idempotent result."""
@@ -206,6 +299,7 @@ class WhaleWebhookReadBackend:
             self._counters["accepted"] += 1
             self._last_enqueue_at = now
             self._recent.append(event)
+            self._persist_event(event)
             try:
                 self._queue.put_nowait(event)
             except queue.Full:
@@ -282,17 +376,44 @@ class LocalSQLiteReadBackend:
     """Read-only mirror reader. No pysqlcipher3, no ``immutable=1``, no writes."""
 
     _TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    _MSG_SHARD_RE = re.compile(r"^Msg_[A-Za-z0-9_]+$")
 
     def __init__(self, db_dir: Optional[Path] = None, *, table: Optional[str] = None,
                  db_key: Optional[str] = None, limit: int = 200,
                  sqlcipher: Optional[str] = None) -> None:
-        raw_dir = db_dir if db_dir is not None else DEFAULT_DECRYPTED_DB_DIR
+        raw_dir = (
+            db_dir
+            if db_dir is not None
+            else (os.environ.get("WECHAT_DECRYPTED_DB_DIR") or DEFAULT_DECRYPTED_DB_DIR)
+        )
         self.db_dir = Path(raw_dir) if raw_dir else None
         self.table = str(table or os.environ.get("WECHAT_READ_SQLITE_TABLE") or "messages")
         self.db_key = db_key if db_key is not None else os.environ.get("WECHAT_DB_KEY")
         self.limit = max(1, int(limit))
         self._sqlcipher = sqlcipher
         self._last_error = ""
+        self._db_cursors: Dict[str, int] = {}
+        self._recent: deque = deque(maxlen=256)
+        self._lock = threading.Lock()
+
+    def reconfigure(
+        self,
+        db_dir: Optional[Path],
+        table: Optional[str] = None,
+        db_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if table is not None and str(table).strip():
+            clean_table = str(table).strip()
+            if not self._TABLE_RE.fullmatch(clean_table):
+                raise ValueError("invalid table name")
+            self.table = clean_table
+        self.db_dir = Path(db_dir) if db_dir else None
+        if db_key is not None:
+            self.db_key = db_key
+        with self._lock:
+            self._db_cursors.clear()
+            self._last_error = ""
+        return self.health()
 
     @staticmethod
     def ro_uri(path: Path) -> str:
@@ -313,26 +434,84 @@ class LocalSQLiteReadBackend:
         conn.execute("PRAGMA query_only=ON")
         return conn
 
+    def _resolve_table(self, conn: sqlite3.Connection) -> Optional[str]:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        tables = [str(r[0]) for r in rows if r and r[0] and self._TABLE_RE.fullmatch(str(r[0]))]
+        if not tables:
+            return None
+        if self.table in tables:
+            return self.table
+        for candidate in ("messages", "MSG"):
+            if candidate in tables:
+                return candidate
+        for name in sorted(tables):
+            if self._MSG_SHARD_RE.fullmatch(name):
+                return name
+        return None
+
+    @staticmethod
+    def _extract_ts(record: Dict[str, Any]) -> float:
+        for key in ("ts", "timestamp", "CreateTime", "create_time", "created_at"):
+            val = record.get(key)
+            if val is None or val == "":
+                continue
+            try:
+                num = float(val)
+                if num > 1e12:
+                    num /= 1000.0
+                if num > 0:
+                    return num
+            except (TypeError, ValueError):
+                continue
+        return time.time()
+
+    @classmethod
+    def _build_event(cls, path: Path, record: Dict[str, Any], *, via: str = "") -> ReadEvent:
+        rowid = int(record.get("rowid") or 0)
+        text = _first(record, "text", "content", "StrContent", "message", "body", "Des")
+        sender = _first(record, "sender", "from_user", "fromUser", "StrTalker", "talker", "nickname", "account", "wxid")
+        account = _first(record, "account", "wxid", "StrTalker", "talker", "chat", "chatroom")
+        chat_title = _first(record, "chatTitle", "chat_title", "display_name", "remark", "StrTalker", "account")
+        ts = cls._extract_ts(record)
+        payload: Dict[str, Any] = {
+            "db": path.name,
+            "row": record,
+            "text": text,
+            "sender": sender,
+            "account": account,
+            "chatTitle": chat_title,
+            "ts": ts,
+        }
+        if via:
+            payload["via"] = via
+        return ReadEvent(
+            source="local_sqlite",
+            cursor=str(rowid),
+            layer=1,
+            kind="message",
+            account=account,
+            msg_id=str(record.get("msg_id") or record.get("msgId") or record.get("MsgSvrID") or f"{path.stem}:{rowid}"),
+            timestamp=ts,
+            payload=payload,
+        )
+
     def _rows_from_db(self, path: Path, since: int) -> List[ReadEvent]:
         if not self._TABLE_RE.fullmatch(self.table):
             raise ValueError("invalid table name")
         out: List[ReadEvent] = []
         conn = self._connect(path)
         try:
+            table_name = self._resolve_table(conn)
+            if not table_name:
+                return []
             cur = conn.execute(
-                f"SELECT rowid, * FROM {self.table} WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                f"SELECT rowid, * FROM {table_name} WHERE rowid > ? ORDER BY rowid LIMIT ?",
                 (since, self.limit),
             )
             columns = [d[0] for d in (cur.description or [])]
             for row in cur.fetchall():
                 record = {str(columns[i]): row[i] for i in range(min(len(columns), len(row)))}
-                rowid = int(record.get("rowid") or 0)
-                out.append(ReadEvent(
-                    source="local_sqlite", cursor=str(rowid), layer=1, kind="message",
-                    account=str(record.get("account") or record.get("wxid") or ""),
-                    msg_id=str(record.get("msg_id") or record.get("msgId") or rowid),
-                    payload={"db": path.name, "row": record},
-                ))
+                out.append(self._build_event(path, record))
         finally:
             conn.close()
         return out
@@ -372,43 +551,89 @@ class LocalSQLiteReadBackend:
             return []
         out: List[ReadEvent] = []
         for record in rows if isinstance(rows, list) else []:
-            rowid = int(record.get("rowid") or 0)
-            out.append(ReadEvent(
-                source="local_sqlite", cursor=str(rowid), layer=1, kind="message",
-                account=str(record.get("account") or record.get("wxid") or ""),
-                msg_id=str(record.get("msg_id") or record.get("msgId") or rowid),
-                payload={"db": path.name, "row": record, "via": "sqlcipher_cli"},
-            ))
+            out.append(self._build_event(path, record, via="sqlcipher_cli"))
         return out
 
     def poll_events(self, since_cursor: Optional[str] = None) -> List[ReadEvent]:
-        since = _cursor_number(since_cursor)
+        explicit_since = _cursor_number(since_cursor) if since_cursor is not None else None
         events: List[ReadEvent] = []
         for path in self._databases():
+            db_key = str(path)
+            since = explicit_since if explicit_since is not None else self._db_cursors.get(db_key, 0)
+            batch: List[ReadEvent] = []
             try:
-                events.extend(self._rows_from_db(path, since))
+                batch = self._rows_from_db(path, since)
             except sqlite3.Error as exc:
                 if self.db_key:
-                    events.extend(self._rows_from_sqlcipher(path, since))
+                    batch = self._rows_from_sqlcipher(path, since)
                 else:
                     self._last_error = f"sqlite_read_error: {type(exc).__name__}"
             except (ValueError, OSError) as exc:
                 self._last_error = f"read_error: {type(exc).__name__}"
+            if batch:
+                max_rowid = max(_cursor_number(ev.cursor) for ev in batch)
+                with self._lock:
+                    self._db_cursors[db_key] = max(self._db_cursors.get(db_key, 0), max_rowid)
+                    for ev in batch:
+                        self._recent.append(ev)
+                events.extend(batch)
         return events
 
+    def recent_messages(self, limit: int = 30) -> List[Dict[str, Any]]:
+        cap = max(1, int(limit))
+        items: List[Dict[str, Any]] = []
+        with self._lock:
+            snapshot = list(reversed(self._recent))
+        for ev in snapshot:
+            p = ev.payload if isinstance(ev.payload, dict) else {}
+            chat_title = str(p.get("chatTitle") or "")
+            sender = str(p.get("sender") or "")
+            account = str(ev.account or p.get("account") or "")
+            items.append({
+                "ts": float(p.get("ts") or ev.timestamp),
+                "who": sender or account,
+                "target": chat_title or account,
+                "chatTitle": chat_title,
+                "account": account,
+                "text": str(p.get("text") or ""),
+                "role": "user",
+                "chatType": "",
+                "source": "local_sqlite",
+                "layer": 1,
+                "msgId": str(ev.msg_id or ""),
+                "db": str(p.get("db") or ""),
+            })
+            if len(items) >= cap:
+                break
+        return items
+
     def health(self) -> Dict[str, Any]:
+        configured = bool(self.db_dir)
         databases = self._databases()
         probe = ""
         if databases:
+            conn = None
             try:
                 conn = self._connect(databases[0])
                 conn.execute("SELECT 1").fetchone()
-                conn.close()
                 probe = "ok"
             except sqlite3.Error as exc:
                 probe = f"error:{type(exc).__name__}"
+            finally:
+                if conn is not None:
+                    conn.close()
+        available = bool(databases) and probe == "ok"
+        if available:
+            status = "ok"
+        elif not configured or (self.db_dir is not None and not self.db_dir.is_dir()):
+            status = "unconfigured"
+        else:
+            status = "error"
         return {
-            "available": bool(databases) and probe == "ok",
+            "available": available,
+            "configured": configured,
+            "dbDir": str(self.db_dir) if self.db_dir else "",
+            "status": status,
             "databases": [p.name for p in databases],
             "table": self.table,
             "uriMode": "file:<path>?mode=ro",
@@ -1111,12 +1336,13 @@ class ReadPlaneRouter:
     """Priority routing: Layer 0 controls, then first healthy layer with messages.
 
     Control events (accountGuard / frozen window / heartbeat / errors) from every layer are
-    always surfaced; message events are taken from the highest-priority healthy backend only.
+    always surfaced; message events are taken from the highest-priority healthy layer only.
     """
 
     def __init__(self, backends: Optional[Iterable[Tuple[int, ReadBackend]]] = None,
                  *, account_guard: Optional[Callable[..., Any]] = None) -> None:
         self._backends: List[Tuple[int, str, ReadBackend]] = []
+        self._backend_cursors: Dict[str, str] = {}
         self.account_guard = account_guard
         for item in backends or []:
             self.register(*item)
@@ -1130,6 +1356,20 @@ class ReadPlaneRouter:
     def backends(self) -> List[Tuple[int, str, ReadBackend]]:
         return list(self._backends)
 
+    @staticmethod
+    def _advance_cursor(current: Optional[str], events: List[ReadEvent]) -> Optional[str]:
+        best = current
+        best_num = _cursor_number(str(current).split(":", 1)[-1]) if current is not None else -1
+        for ev in events:
+            cur = str(ev.cursor or "")
+            if not cur:
+                continue
+            num = _cursor_number(cur.split(":", 1)[-1])
+            if best is None or num > best_num:
+                best = cur
+                best_num = num
+        return best
+
     def poll_events(self, since_cursor: Optional[str] = None) -> List[ReadEvent]:
         controls: List[ReadEvent] = []
         messages: List[ReadEvent] = []
@@ -1137,24 +1377,27 @@ class ReadPlaneRouter:
         has_layer0 = any(layer == 0 for layer, _, _ in self._backends)
         wal_triggered = False
         first_poll = since_cursor is None
+        winning_message_layer: Optional[int] = None
         for layer, name, backend in self._backends:
             try:
                 status = backend.health()
             except Exception as exc:
                 status = {"available": False, "error": type(exc).__name__}
             if status and status.get("available") is False:
-                controls.append(ReadEvent(
-                    source=name, cursor=f"health:{name}", layer=layer, kind="backend_degraded",
-                    control=True, payload={"error": status.get("error", ""),
-                                           "lastError": status.get("lastError", "")},
-                ))
+                if status.get("status") != "unconfigured":
+                    controls.append(ReadEvent(
+                        source=name, cursor=f"health:{name}", layer=layer, kind="backend_degraded",
+                        control=True, payload={"error": status.get("error", ""),
+                                               "lastError": status.get("lastError", "")},
+                    ))
                 continue
             if layer == 2 and has_layer0 and not wal_triggered and not first_poll:
                 # Layer 2 is expensive (~1s .accurate OCR): only run on a WAL trigger,
                 # the 15s heartbeat, or the first poll. This is the read/write gating.
                 continue
+            eff_cursor = since_cursor if since_cursor is not None else self._backend_cursors.get(name)
             try:
-                events = backend.poll_events(since_cursor) or []
+                events = backend.poll_events(eff_cursor) or []
             except Exception as exc:
                 controls.append(ReadEvent(
                     source=name, cursor=f"poll:{name}:{type(exc).__name__}",
@@ -1162,6 +1405,10 @@ class ReadPlaneRouter:
                     payload={"error": f"{type(exc).__name__}: {exc}"},
                 ))
                 continue
+            if since_cursor is None and events:
+                updated = self._advance_cursor(self._backend_cursors.get(name), events)
+                if updated is not None:
+                    self._backend_cursors[name] = updated
             if layer == 0 and any(
                 e.kind in {"wal_trigger", "heartbeat"} for e in events
             ):
@@ -1173,16 +1420,17 @@ class ReadPlaneRouter:
                 seen.add(key)
                 if event.control:
                     controls.append(event)
-                elif not messages:
+                elif winning_message_layer is None or layer == winning_message_layer:
+                    winning_message_layer = layer
                     messages.append(event)
         return sorted(controls + messages, key=lambda e: _cursor_number(e.cursor))
 
     def poll_control_events(self, since_cursor: Optional[str] = None) -> List[ReadEvent]:
-        """Cheap Layer 0/1 only poll. Never invokes the expensive Layer 2 capture."""
+        """Cheap Layer 0 control poll. Never drains Layer 1 webhooks or invokes Layer 2 OCR."""
         controls: List[ReadEvent] = []
         seen = set()
         for layer, name, backend in self._backends:
-            if layer >= 2:
+            if layer != 0:
                 continue
             try:
                 status = backend.health()
@@ -1190,8 +1438,9 @@ class ReadPlaneRouter:
                 status = {"available": False, "error": type(exc).__name__}
             if status and status.get("available") is False:
                 continue
+            eff_cursor = since_cursor if since_cursor is not None else self._backend_cursors.get(name)
             try:
-                events = backend.poll_events(since_cursor) or []
+                events = backend.poll_events(eff_cursor) or []
             except Exception as exc:
                 controls.append(ReadEvent(
                     source=name, cursor=f"poll:{name}:{type(exc).__name__}",
@@ -1199,12 +1448,60 @@ class ReadPlaneRouter:
                     payload={"error": f"{type(exc).__name__}: {exc}"},
                 ))
                 continue
+            if since_cursor is None and events:
+                updated = self._advance_cursor(self._backend_cursors.get(name), events)
+                if updated is not None:
+                    self._backend_cursors[name] = updated
             for event in events:
                 key = (event.source, event.cursor)
                 if key not in seen:
                     seen.add(key)
                     controls.append(event)
         return controls
+
+    def poll_layer1_messages(self) -> List[ReadEvent]:
+        """Poll all healthy Layer 1 backends with isolated per-backend cursors."""
+        messages: List[ReadEvent] = []
+        seen = set()
+        for layer, name, backend in self._backends:
+            if layer != 1:
+                continue
+            try:
+                status = backend.health()
+            except Exception:
+                continue
+            if status and status.get("available") is False:
+                continue
+            eff_cursor = self._backend_cursors.get(name)
+            try:
+                events = backend.poll_events(eff_cursor) or []
+            except Exception:
+                continue
+            if events:
+                updated = self._advance_cursor(eff_cursor, events)
+                if updated is not None:
+                    self._backend_cursors[name] = updated
+            for event in events:
+                if event.control:
+                    continue
+                key = (event.source, event.cursor)
+                if key not in seen:
+                    seen.add(key)
+                    messages.append(event)
+        return sorted(messages, key=lambda e: _cursor_number(e.cursor))
+
+    def recent_messages(self, limit: int = 50) -> List[Dict[str, Any]]:
+        cap = max(1, int(limit))
+        merged: List[Dict[str, Any]] = []
+        for layer, _, backend in self._backends:
+            if layer != 1 or not hasattr(backend, "recent_messages"):
+                continue
+            try:
+                merged.extend(backend.recent_messages(cap) or [])  # type: ignore[attr-defined]
+            except Exception:
+                continue
+        merged.sort(key=lambda item: float(item.get("ts") or 0.0), reverse=True)
+        return merged[:cap]
 
     def capture_ocr(self, region: str = "full") -> Dict[str, Any]:
         for layer, _, backend in self._backends:
@@ -1242,17 +1539,17 @@ def build_default_router(
     guard = account_guard
     if guard is None and lease is not None and hasattr(lease, "fuse"):
         guard = lease.fuse
-    client = get_shared_daemon_client(binary_path)
+    resolved_binary = binary_path or (getattr(engine, "binary_path", None) if engine is not None else None)
+    client = get_shared_daemon_client(resolved_binary)
     inspector = getattr(engine, "inspector", None) if engine is not None else None
     router = ReadPlaneRouter(account_guard=guard)
     router.register(0, WeChatWalWatcher(wal_root, client=client, lease=lease,
                                         account_guard=guard), name="wal_watcher")
     router.register(1, get_webhook_backend(), name="whale_webhook")
-    sqlite_dir = db_dir if db_dir is not None else DEFAULT_DECRYPTED_DB_DIR
-    if sqlite_dir is not None and Path(sqlite_dir).is_dir():
-        router.register(1, LocalSQLiteReadBackend(sqlite_dir), name="local_sqlite")
-    router.register(2, VisionDaemonReadBackend(client=client, lease=lease,
-                                               inspector=inspector), name="vision_daemon")
+    sqlite_dir = db_dir if db_dir is not None else (os.environ.get("WECHAT_DECRYPTED_DB_DIR") or DEFAULT_DECRYPTED_DB_DIR)
+    router.register(1, LocalSQLiteReadBackend(Path(sqlite_dir) if sqlite_dir else None), name="local_sqlite")
+    router.register(2, VisionDaemonReadBackend(client=client, binary_path=resolved_binary,
+                                               lease=lease, inspector=inspector), name="vision_daemon")
     return router
 
 

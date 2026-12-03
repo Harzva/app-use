@@ -1943,6 +1943,7 @@ func buildStatusPayload(flags: Set<String> = [], options: [String: String] = [:]
         "ok": true,
         "reviewedSendProtocol": 1,
         "audioAttachmentProtocol": 1,
+        "fileAttachmentProtocol": 1,
         "appId": targetKind.appId,
         "appLabel": targetKind.appLabel,
         "appBundleID": app?.bundleIdentifier ?? targetKind.bundleID,
@@ -3658,35 +3659,80 @@ func cmdPasteAudio(flags: Set<String>, options: [String: String]) {
         failJSON("微信输入需要辅助功能权限。", code: "ax_permission_denied")
     }
     guardNoHumanActivityOrFail(flags: flags, options: options)
-    guard let app = findWeChatApp(), let window = findMainAXWindow(pid: app.processIdentifier) else {
-        failJSON("微信主窗口不可用。", code: "audio_target_changed")
+    let guardEnabled = parseGuardIdleSeconds(flags: flags, options: options, defaultIdle: 1.8) != nil
+    let origCursor = currentCursorPoint()
+    let hasWindowSelector = options["window-id"] != nil || !(options["window-title"] ?? "").isEmpty
+    let targetWin: WindowCandidate?
+    let app: NSRunningApplication
+    let window: AXUIElement
+    if hasWindowSelector {
+        targetWin = selectTargetWindow(in: listWindows(for: .wechat), options: options)
+        guard let tw = targetWin else {
+            failJSON("无法定位指定微信会话窗口。", code: "window_not_found")
+        }
+        let ensured = ensureAppMainWindow(kind: .wechat)
+        guard let runningApp = ensured.app ?? findWeChatApp() else {
+            failJSON("微信主窗口不可用。", code: "audio_target_changed")
+        }
+        app = NSRunningApplication(processIdentifier: tw.pid) ?? runningApp
+        _ = app.unhide()
+        _ = app.activate(options: [.activateIgnoringOtherApps])
+        usleep(220_000)
+        let pidForLookup = tw.pid
+        guard let axWin = findAXWindow(pid: pidForLookup, kind: .wechat, targetWin: tw, reqTitle: options["window-title"] ?? title) else {
+            failJSON("无法定位指定微信会话窗口。", code: "audio_target_changed")
+        }
+        _ = AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+        usleep(120_000)
+        window = axWin
+    } else {
+        targetWin = nil
+        guard let mainApp = findWeChatApp(), let mainWindow = findMainAXWindow(pid: mainApp.processIdentifier) else {
+            failJSON("微信主窗口不可用。", code: "audio_target_changed")
+        }
+        app = mainApp
+        window = mainWindow
     }
     let pid = app.processIdentifier
+    func normalizeChatTitle(_ raw: String) -> (clean: String, compact: String, baseCompact: String) {
+        let folded = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+        let compact = folded.replacingOccurrences(of: " ", with: "")
+        var base = folded
+        if base.hasSuffix(" ai") {
+            base = String(base.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if base.hasSuffix("-ai") || base.hasSuffix("_ai") {
+            base = String(base.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let baseCompact = base.replacingOccurrences(of: " ", with: "")
+        return (folded, compact, baseCompact)
+    }
+    func chatTitlesMatch(_ actual: String?, expected: String) -> Bool {
+        guard let actual = actual, !actual.isEmpty else { return false }
+        let a = normalizeChatTitle(actual)
+        let e = normalizeChatTitle(expected)
+        if a.clean == e.clean || a.compact == e.compact { return true }
+        return !a.baseCompact.isEmpty && !e.baseCompact.isEmpty && a.baseCompact == e.baseCompact
+    }
     func isExpectedChat() -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        if hasWindowSelector {
+            let winTitle = axString(window, kAXTitleAttribute) ?? targetWin?.title
+            return chatTitlesMatch(winTitle, expected: title)
+        }
         let chat = readChatTitleFromAX(pid: pid)
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid &&
-            (chat.name == title || chat.memberCount.map { "\(chat.name ?? "")(\($0))" == title } == true)
+        if chatTitlesMatch(chat.name, expected: title) { return true }
+        if let count = chat.memberCount, chatTitlesMatch("\(chat.name ?? "")(\(count))", expected: title) {
+            return true
+        }
+        return false
     }
     guard isExpectedChat() else {
         failJSON("无法从微信确认当前会话，请回到指定会话后再试。", code: "audio_target_changed")
-    }
-    guard let input = findInputElement(in: window),
-          let identifier = axString(input, kAXIdentifierAttribute), inputIdentifiers.contains(identifier),
-          let draft = axString(input, kAXValueAttribute) else {
-        failJSON("无法核对微信的消息输入框。", code: "audio_input_unavailable")
-    }
-    guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, axChildren(input).isEmpty else {
-        failJSON("微信输入框中已有草稿，请先处理。", code: "audio_draft_present")
-    }
-    let axApp = AXUIElementCreateApplication(pid)
-    _ = AXUIElementSetAttributeValue(input, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-    func isInputFocused() -> Bool {
-        guard let focused = axAttr(axApp, kAXFocusedUIElementAttribute),
-              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        return CFEqual(focused, input)
-    }
-    guard isExpectedChat(), isInputFocused(), axString(input, kAXValueAttribute) == draft else {
-        failJSON("会话或草稿已变化。", code: "audio_target_changed")
     }
 
     let clipboard = NSPasteboard.general
@@ -3695,14 +3741,7 @@ func cmdPasteAudio(flags: Set<String>, options: [String: String]) {
             item.data(forType: type).map { (type, $0) }
         })
     }
-    clipboard.clearContents()
-    guard clipboard.writeObjects([file as NSURL]) else {
-        failJSON("音频附件无法写入剪贴板。", code: "clipboard_write_failed")
-    }
-    let changedCount = clipboard.changeCount
-    postKey(keyCode: kKeyV, flags: .maskCommand)
-    usleep(430_000)
-    if clipboard.changeCount == changedCount {
+    func restorePreviousClipboard() {
         clipboard.clearContents()
         let restored = previousItems.filter { !$0.isEmpty }.map { previous in
             let item = NSPasteboardItem()
@@ -3711,23 +3750,105 @@ func cmdPasteAudio(flags: Set<String>, options: [String: String]) {
         }
         if !restored.isEmpty { clipboard.writeObjects(restored) }
     }
-    let filename = file.lastPathComponent
-    let labels = [axString(input, kAXValueAttribute)] + axChildren(input).flatMap { child in
-        [axString(child, kAXValueAttribute), axString(child, kAXTitleAttribute), axString(child, kAXDescriptionAttribute)]
+
+    if let input = findInputElement(in: window),
+       let identifier = axString(input, kAXIdentifierAttribute), inputIdentifiers.contains(identifier),
+       let draft = axString(input, kAXValueAttribute) {
+        guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, axChildren(input).isEmpty else {
+            failJSON("微信输入框中已有草稿，请先处理。", code: "audio_draft_present")
+        }
+        let axApp = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetAttributeValue(input, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        func isInputFocused() -> Bool {
+            guard let focused = axAttr(axApp, kAXFocusedUIElementAttribute),
+                  CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+            return CFEqual(focused, input)
+        }
+        guard isExpectedChat(), isInputFocused(), axString(input, kAXValueAttribute) == draft else {
+            failJSON("会话或草稿已变化。", code: "audio_target_changed")
+        }
+
+        clipboard.clearContents()
+        guard clipboard.writeObjects([file as NSURL]) else {
+            restorePreviousClipboard()
+            failJSON("音频附件无法写入剪贴板。", code: "clipboard_write_failed")
+        }
+        let changedCount = clipboard.changeCount
+        postKey(keyCode: kKeyV, flags: .maskCommand)
+        usleep(430_000)
+        if clipboard.changeCount == changedCount {
+            restorePreviousClipboard()
+        }
+        let filename = file.lastPathComponent
+        let labels = [axString(input, kAXValueAttribute)] + axChildren(input).flatMap { child in
+            [axString(child, kAXValueAttribute), axString(child, kAXTitleAttribute), axString(child, kAXDescriptionAttribute)]
+        }
+        guard labels.contains(where: { $0?.trimmingCharacters(in: .whitespacesAndNewlines) == filename }),
+              isExpectedChat(), isInputFocused() else {
+            failJSON("无法核对附件是否进入微信草稿。请查看当前会话。", code: "audio_attachment_unverified")
+        }
+        if guardEnabled && detectHumanHIDActivity(idleLimit: 0.65).active {
+            failJSON("检测到键鼠操作，请查看当前微信草稿。", code: "audio_attachment_unverified")
+        }
+        postKey(keyCode: kKeyReturn)
+        usleep(330_000)
+        guard isExpectedChat(), axString(input, kAXValueAttribute) == draft, axChildren(input).isEmpty else {
+            failJSON("已触发发送，但未能核对微信回执。请查看当前会话。", code: "audio_delivery_unconfirmed")
+        }
+        writeJSON(["ok": true, "sent": true])
+    } else if hasWindowSelector, let tw = targetWin, isExpectedChat() {
+        let clickPt = CGPoint(x: tw.x + tw.width * 0.60, y: tw.y + tw.height - 85.0)
+        let clickRes = guardedMoveAndClick(x: clickPt.x, y: clickPt.y, guardEnabled: guardEnabled)
+        if !clickRes.ok {
+            failJSON("Aborted paste-audio popout click due to human contention (\(clickRes.reason)).", code: "human_input_active", extra: ["retryable": true, "reason": clickRes.reason])
+        }
+        usleep(150_000)
+
+        let sentinel = "__WECHAT_VISION_AX_SENTINEL_\(UUID().uuidString)__"
+        clipboard.clearContents()
+        clipboard.setString(sentinel, forType: .string)
+        postKey(keyCode: kKeyA, flags: .maskCommand)
+        usleep(80_000)
+        postKey(keyCode: kKeyC, flags: .maskCommand)
+        usleep(140_000)
+        let copied = clipboard.string(forType: .string) ?? ""
+        if !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && copied != sentinel {
+            postKey(keyCode: kKeyRightArrow)
+            restorePreviousClipboard()
+            failJSON("微信输入框中已有草稿，请先处理。", code: "audio_draft_present")
+        }
+        postKey(keyCode: kKeyRightArrow)
+        usleep(60_000)
+
+        clipboard.clearContents()
+        guard clipboard.writeObjects([file as NSURL]) else {
+            restorePreviousClipboard()
+            failJSON("音频附件无法写入剪贴板。", code: "clipboard_write_failed")
+        }
+        let changedCount = clipboard.changeCount
+        postKey(keyCode: kKeyV, flags: .maskCommand)
+        usleep(500_000)
+        if clipboard.changeCount == changedCount {
+            restorePreviousClipboard()
+        }
+        guard isExpectedChat() else {
+            failJSON("无法从微信确认当前会话，请回到指定会话后再试。", code: "audio_target_changed")
+        }
+        if guardEnabled && detectHumanHIDActivity(idleLimit: 0.65).active {
+            failJSON("检测到键鼠操作，请查看当前微信草稿。", code: "audio_attachment_unverified")
+        }
+        postKey(keyCode: kKeyReturn)
+        usleep(380_000)
+        guard isExpectedChat() else {
+            failJSON("已触发发送，但未能核对微信回执。请查看当前会话。", code: "audio_delivery_unconfirmed")
+        }
+        if !flags.contains("keep-cursor") {
+            restoreCursorQuietly(origCursor)
+        }
+        writeJSON(["ok": true, "sent": true, "windowID": tw.windowID, "windowTitle": tw.title, "popoutMode": true])
+    } else {
+        failJSON("无法核对微信的消息输入框。", code: "audio_input_unavailable")
     }
-    guard labels.contains(where: { $0?.trimmingCharacters(in: .whitespacesAndNewlines) == filename }),
-          isExpectedChat(), isInputFocused() else {
-        failJSON("无法核对附件是否进入微信草稿。请查看当前会话。", code: "audio_attachment_unverified")
-    }
-    if detectHumanHIDActivity(idleLimit: 0.65).active {
-        failJSON("检测到键鼠操作，请查看当前微信草稿。", code: "audio_attachment_unverified")
-    }
-    postKey(keyCode: kKeyReturn)
-    usleep(330_000)
-    guard isExpectedChat(), axString(input, kAXValueAttribute) == draft, axChildren(input).isEmpty else {
-        failJSON("已触发发送，但未能核对微信回执。请查看当前会话。", code: "audio_delivery_unconfirmed")
-    }
-    writeJSON(["ok": true, "sent": true])
 }
 
 func cmdPasteImage(flags: Set<String>, options: [String: String]) {
@@ -3885,6 +4006,187 @@ func cmdPasteImage(flags: Set<String>, options: [String: String]) {
         "windowID": targetWin?.windowID as Any,
         "windowTitle": targetWin?.title as Any,
         "finalCursorPosition": ["x": (finalPt.x * 10.0).rounded() / 10.0, "y": (finalPt.y * 10.0).rounded() / 10.0],
+    ])
+}
+
+func classifyAttachmentMediaKind(ext: String) -> String? {
+    switch ext.lowercased() {
+    case "mp4", "mov", "m4v":
+        return "video"
+    case "m4a", "mp3", "wav":
+        return "audio"
+    case "gif", "png", "jpg", "jpeg", "webp":
+        return "image"
+    case "pdf":
+        return "document"
+    default:
+        return nil
+    }
+}
+
+func cmdPasteFile(flags: Set<String>, options: [String: String]) {
+    guard let filePath = options["file"], !filePath.isEmpty else {
+        failJSON("Missing non-empty --file <path> argument", code: "missing_argument")
+    }
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: filePath, isDirectory: &isDir), !isDir.boolValue else {
+        failJSON("File not found: \(filePath)", code: "file_not_found")
+    }
+    let fileURL = URL(fileURLWithPath: filePath)
+    let ext = fileURL.pathExtension.lowercased()
+    guard let mediaKind = classifyAttachmentMediaKind(ext: ext) else {
+        failJSON("Unsupported file extension: .\(ext)", code: "unsupported_file_type")
+    }
+    let attrs = try? FileManager.default.attributesOfItem(atPath: filePath)
+    let sizeBytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    let maxFileBytes: Int64 = 100 * 1024 * 1024
+    guard sizeBytes > 0 && sizeBytes <= maxFileBytes else {
+        failJSON("File size must be between 1 byte and 100MB (got \(sizeBytes))", code: "invalid_file_size")
+    }
+
+    let wantSend = flags.contains("send") || options["send"] == "1"
+    let dryRun = flags.contains("dry-run") || options["dry-run"] == "1"
+    if dryRun {
+        writeJSON([
+            "ok": true,
+            "sent": false,
+            "dryRun": true,
+            "filePath": filePath,
+            "mediaKind": mediaKind,
+            "sizeBytes": sizeBytes,
+        ])
+    }
+
+    let (_, targetKind) = resolveTargetApp(options: options, allowWindowLookupWhenOmitted: true)
+    let windows = listWindows(for: targetKind)
+    let hasWindowSelector = options["window-id"] != nil || !(options["window-title"] ?? "").isEmpty
+    let targetWin = selectTargetWindow(in: windows, options: options)
+
+    guardNoHumanActivityOrFail(flags: flags, options: options, defaultIdle: 1.8)
+    let origCursor = currentCursorPoint()
+    let guardEnabled = parseGuardIdleSeconds(flags: flags, options: options, defaultIdle: 1.8) != nil
+
+    let ensured = ensureAppMainWindow(kind: targetKind)
+    guard let app = ensured.app else {
+        failJSON("\(targetKind.appLabel) is not running.", code: targetKind.notRunningErrorCode, extra: ["appId": targetKind.appId])
+    }
+    if hasWindowSelector && targetWin == nil {
+        failJSON("No matching visible \(targetKind.appLabel) window found.", code: "window_not_found")
+    }
+
+    if let tw = targetWin, let twApp = NSRunningApplication(processIdentifier: tw.pid) {
+        _ = twApp.unhide()
+        _ = twApp.activate(options: [.activateIgnoringOtherApps])
+    } else {
+        _ = app.activate(options: [.activateIgnoringOtherApps])
+    }
+    usleep(220_000)
+
+    let (frontOK, frontDesc) = isAppFrontmost(targetKind)
+    guard frontOK else {
+        failJSON("Aborted: frontmost app is '\(frontDesc)', expected \(targetKind.appLabel).", code: "not_frontmost")
+    }
+
+    let pb = NSPasteboard.general
+    let previousItems: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+        Dictionary(uniqueKeysWithValues: item.types.compactMap { type in
+            item.data(forType: type).map { (type, $0) }
+        })
+    }
+    func restoreClipboard() {
+        pb.clearContents()
+        let restored = previousItems.filter { !$0.isEmpty }.map { previous in
+            let item = NSPasteboardItem()
+            for (type, data) in previous {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+        if !restored.isEmpty {
+            pb.writeObjects(restored)
+        }
+    }
+
+    let effectivePID = targetWin?.pid ?? app.processIdentifier
+    var focusedInput = false
+    var expectedClickPt: CGPoint? = nil
+    if let axWin = findAXWindow(pid: effectivePID, kind: targetKind, targetWin: targetWin, reqTitle: options["window-title"]),
+       let inputEl = findInputElement(in: axWin) {
+        _ = AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+        _ = AXUIElementSetAttributeValue(inputEl, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if let pt = axPoint(inputEl, kAXPositionAttribute), let sz = axSize(inputEl, kAXSizeAttribute) {
+            let clickPt = CGPoint(x: pt.x + sz.width / 2.0, y: pt.y + sz.height / 2.0)
+            let res = guardedMoveAndClick(x: clickPt.x, y: clickPt.y, guardEnabled: guardEnabled)
+            if !res.ok {
+                restoreClipboard()
+                failJSON("Aborted paste-file click due to human contention (\(res.reason)).", code: "human_input_active", extra: ["retryable": true, "reason": res.reason])
+            }
+            expectedClickPt = clickPt
+            focusedInput = true
+        }
+    }
+    if !focusedInput, let win = targetWin {
+        let clickPt = CGPoint(x: win.x + win.width * 0.60, y: win.y + win.height - 85.0)
+        let res = guardedMoveAndClick(x: clickPt.x, y: clickPt.y, guardEnabled: guardEnabled)
+        if !res.ok {
+            restoreClipboard()
+            failJSON("Aborted paste-file fallback click due to human contention (\(res.reason)).", code: "human_input_active", extra: ["retryable": true, "reason": res.reason])
+        }
+        expectedClickPt = clickPt
+    }
+    usleep(180_000)
+
+    if guardEnabled {
+        let prePasteCheck = detectHumanHIDActivity(idleLimit: 1.0, expectedCursor: expectedClickPt, driftTolerance: 24.0)
+        if prePasteCheck.active {
+            restoreClipboard()
+            if prePasteCheck.reason == "human_keyboard_active" {
+                restoreCursorQuietly(origCursor)
+            }
+            failJSON("Human input detected right before pasting file; paused cleanly.", code: "human_input_active", extra: prePasteCheck.details)
+        }
+    }
+
+    pb.clearContents()
+    guard pb.writeObjects([fileURL as NSURL]) else {
+        restoreClipboard()
+        failJSON("Failed to write file URL to clipboard: \(filePath)", code: "clipboard_write_failed")
+    }
+    postKey(keyCode: kKeyV, flags: .maskCommand)
+    usleep(550_000)
+
+    if wantSend {
+        guard isAppFrontmost(targetKind).0 else {
+            restoreClipboard()
+            failJSON("Interrupted before sending file; lost focus.", code: "interrupted_before_return", extra: ["retryable": true])
+        }
+        if guardEnabled {
+            let preReturnCheck = detectHumanHIDActivity(idleLimit: 0.8, expectedCursor: expectedClickPt, driftTolerance: 24.0)
+            if preReturnCheck.active {
+                restoreClipboard()
+                if preReturnCheck.reason == "human_keyboard_active" {
+                    restoreCursorQuietly(origCursor)
+                }
+                failJSON("Interrupted before sending file due to human input (\(preReturnCheck.reason)); aborted cleanly.", code: "interrupted_before_return", extra: preReturnCheck.details)
+            }
+        }
+        postKey(keyCode: kKeyReturn)
+        usleep(320_000)
+    }
+
+    restoreClipboard()
+    if !flags.contains("keep-cursor") {
+        restoreCursorQuietly(origCursor)
+    }
+    writeJSON([
+        "ok": true,
+        "sent": wantSend,
+        "mediaKind": mediaKind,
+        "sizeBytes": sizeBytes,
+        "filePath": filePath,
+        "windowID": targetWin?.windowID as Any,
+        "windowTitle": targetWin?.title as Any,
     ])
 }
 
@@ -7380,6 +7682,8 @@ case "send-sticker":
     cmdSendSticker(flags: parsed.flags, options: parsed.options)
 case "paste-image":
     cmdPasteImage(flags: parsed.flags, options: parsed.options)
+case "paste-file":
+    cmdPasteFile(flags: parsed.flags, options: parsed.options)
 case "paste-audio":
     cmdPasteAudio(flags: parsed.flags, options: parsed.options)
 case "synthesize-voice":
@@ -7399,6 +7703,6 @@ case "voice-call":
 default:
     writeJSON([
         "ok": true,
-        "usage": "wechat-vision-ax <daemon|status|list-mac-apps|app-use-activate|app-use-inspect|app-use-paste|app-use-ax-action|app-use-ax-set-value|app-use-focus-snapshot|press-key|list-app-windows|dhash-windows|hid-idle|ax-tree|ocr|capture-ocr|capture-region|set-window-frame|extract-pdf-text|extract-video-frames|render-test-image|click|right-click|scroll|activate|request-permissions|focus-input|paste-and-verify|send-sticker|paste-image|annotate-image|join-tencent-meeting|setup-tencent-meeting|audio-devices|set-input-device|voice-call> [options]",
+        "usage": "wechat-vision-ax <daemon|status|list-mac-apps|app-use-activate|app-use-inspect|app-use-paste|app-use-ax-action|app-use-ax-set-value|app-use-focus-snapshot|press-key|list-app-windows|dhash-windows|hid-idle|ax-tree|ocr|capture-ocr|capture-region|set-window-frame|extract-pdf-text|extract-video-frames|render-test-image|click|right-click|scroll|activate|request-permissions|focus-input|paste-and-verify|send-sticker|paste-image|paste-file|paste-audio|annotate-image|join-tencent-meeting|setup-tencent-meeting|audio-devices|set-input-device|voice-call> [options]",
     ])
 }

@@ -9,6 +9,8 @@ import os
 import re
 import sys
 import threading
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -2581,6 +2583,18 @@ def create_http_server(
     # One process-local webhook queue shared by every HTTP server instance.
     webhook_backend = get_webhook_backend()
 
+    def _ingest_layer1_events() -> None:
+        try:
+            mon = getattr(engine, "monitor", None)
+            consume = getattr(mon, "_consume_read_plane_events", None)
+            if callable(consume):
+                try:
+                    consume(include_layer0=False)
+                except TypeError:
+                    consume()
+        except Exception:
+            pass
+
     def inbox():
         nonlocal workbench
         with init_lock:
@@ -2927,6 +2941,16 @@ def create_http_server(
                     self._send_json(200, engine.inspect_ui_state(refresh_ocr=ocr_flag))
                 elif path == "/api/human-guard":
                     self._send_json(200, engine.get_human_guard_status())
+                elif path == "/api/humanizer-studio":
+                    self._send_json(200, engine.get_humanizer_studio())
+                elif path == "/api/clawbot-arena":
+                    self._send_json(200, engine.get_clawbot_arena_status())
+                elif path == "/api/read-plane":
+                    self._send_json(200, engine.get_read_plane_status())
+                elif path == "/api/recent-messages":
+                    limit_val = int((query.get("limit") or ["40"])[0] or 40)
+                    layer_val = str((query.get("layer") or ["all"])[0] or "all")
+                    self._send_json(200, engine.get_recent_messages_feed(limit=limit_val, layer=layer_val))
                 elif path == "/api/hosting":
                     friends_doc = engine.hosting_friends()
                     res = {
@@ -3273,6 +3297,8 @@ def create_http_server(
                     self._send_json(400, {"ok": False, "error_code": "invalid_json"}, private=True)
                     return
                 result = webhook_backend.enqueue(body)
+                if result.get("ok") and not result.get("duplicate"):
+                    _ingest_layer1_events()
                 status = 200 if result.get("ok") else 400
                 self._send_json(status, result, private=True)
                 return
@@ -3285,7 +3311,7 @@ def create_http_server(
             if path == "/api/background-observation":
                 self._handle_background_observation(post=True)
                 return
-            if path == "/api/send-voice":
+            if path in {"/api/send-voice", "/api/send-video"}:
                 if not self._workbench_allowed(post=True):
                     self._send_json(403, {"ok": False, "error_code": "local_origin_required"}, private=True)
                     return
@@ -3396,6 +3422,79 @@ def create_http_server(
                         task_goal=body.get("task_goal") or body.get("taskGoal") or None,
                     )
                     self._send_json(200, res)
+                elif path == "/api/humanizer-studio":
+                    patch = body if isinstance(body, dict) else {}
+                    self._send_json(200, engine.save_humanizer_studio(patch))
+                elif path == "/api/humanizer-preview":
+                    settings_ov = (
+                        body.get("settingsOverride")
+                        or body.get("settings_override")
+                        or body.get("settings")
+                    )
+                    res = engine.preview_humanizer_reply(
+                        incoming_text=str(body.get("incomingText") or body.get("incoming_text") or ""),
+                        draft_reply=str(body.get("draftReply") or body.get("draft_reply") or ""),
+                        target=str(body.get("target") or ""),
+                        is_group=bool(body.get("isGroup", body.get("is_group", False))),
+                        is_owner=bool(body.get("isOwner", body.get("is_owner", False))),
+                        settings_override=settings_ov if isinstance(settings_ov, dict) else None,
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/clawbot-arena/bind":
+                    res = engine.bind_clawbot_arena(
+                        target=str(body.get("target") or "微信 ClawBot"),
+                        start_bridge=bool(body.get("startBridge", body.get("start_bridge", True))),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/clawbot-arena/start":
+                    raw_mods = body.get("modalities")
+                    mods = [str(m) for m in raw_mods] if isinstance(raw_mods, list) else None
+                    res = engine.start_clawbot_arena(
+                        target=str(body.get("target") or "微信 ClawBot"),
+                        mode=str(body.get("mode") or "simulated"),
+                        confirm_send=bool(body.get("confirmSend", body.get("confirm_send", False))),
+                        max_rounds=int(body.get("maxRounds", body.get("max_rounds", 5)) or 5),
+                        cooldown_seconds=float(body.get("cooldownSeconds", body.get("cooldown_seconds", 3.0)) or 3.0),
+                        reply_timeout_seconds=float(
+                            body.get("replyTimeoutSeconds", body.get("reply_timeout_seconds", 35.0)) or 35.0
+                        ),
+                        scenario_id=str(body.get("scenarioId") or body.get("scenario_id") or "living_human_banter"),
+                        modalities=mods,
+                        video_path=str(body.get("videoPath") or body.get("video_path") or ""),
+                        opening_text=str(body.get("openingText") or body.get("opening_text") or ""),
+                        async_run=bool(body.get("asyncRun", body.get("async_run", True))),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
+                elif path == "/api/clawbot-arena/stop":
+                    self._send_json(200, engine.stop_clawbot_arena())
+                elif path == "/api/read-plane/test-webhook":
+                    now_ms = int(time.time() * 1000)
+                    sample_payload = {
+                        "account": str(body.get("account") or "Layer1-Test"),
+                        "chat_id": str(body.get("chat_id") or body.get("account") or "Layer1-Test"),
+                        "chatTitle": str(body.get("chatTitle") or "Layer 1 推流自检"),
+                        "senderName": str(body.get("senderName") or "Layer1 测试源"),
+                        "chatType": str(body.get("chatType") or "private"),
+                        "msg_id": str(body.get("msg_id") or f"rp_test_{now_ms}_{uuid.uuid4().hex[:6]}"),
+                        "text": str(body.get("text") or f"Layer 1 零UI 推流自检消息 ({time.strftime('%H:%M:%S')})"),
+                        "ts": now_ms,
+                    }
+                    enq = webhook_backend.enqueue(sample_payload)
+                    _ingest_layer1_events()
+                    self._send_json(
+                        200 if enq.get("ok") else 400,
+                        {
+                            "ok": bool(enq.get("ok")),
+                            "enqueue": enq,
+                            "recent": engine.get_recent_messages_feed(limit=10),
+                        },
+                    )
+                elif path == "/api/read-plane/sqlite":
+                    res = engine.configure_layer1_sqlite(
+                        db_dir=str(body.get("db_dir") or body.get("dbDir") or ""),
+                        table=str(body.get("table") or "messages"),
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res)
                 elif path == "/api/model-select":
                     res = engine.select_model(
                         model_id=str(body.get("model_id") or ""),
@@ -3884,6 +3983,40 @@ def create_http_server(
                         tone=str(body.get("tone") or "natural"),
                         dry_run=body.get("dry_run") is not False,
                         confirm_send=body.get("confirm_send") is True,
+                    )
+                    self._send_json(200 if res.get("ok") else 400, res, private=True)
+                elif path == "/api/send-video":
+                    dry_run_val = body.get("dry_run") if "dry_run" in body else body.get("dryRun", True)
+                    confirm_val = body.get("confirm_send") if "confirm_send" in body else body.get("confirmSend", False)
+                    if dry_run_val is False and confirm_val is not True:
+                        self._send_json(
+                            400,
+                            {
+                                "ok": False,
+                                "status": "live_confirm_required",
+                                "error_code": "live_confirm_required",
+                                "error": "Live video send requires confirmSend=True.",
+                            },
+                            private=True,
+                        )
+                        return
+                    raw_wid = body.get("target_window_id") if "target_window_id" in body else body.get("targetWindowId")
+                    res = engine.send_video(
+                        target=str(body.get("target") or ""),
+                        video_path=str(
+                            body.get("video_path")
+                            or body.get("videoPath")
+                            or body.get("file_path")
+                            or body.get("filePath")
+                            or ""
+                        ),
+                        caption=str(body.get("caption") or ""),
+                        dry_run=dry_run_val is not False,
+                        confirm_send=confirm_val is True,
+                        skip_navigation=bool(body.get("skip_navigation", body.get("skipNavigation", False))),
+                        target_window_id=int(raw_wid) if raw_wid not in (None, "", 0) else None,
+                        manual_trigger=bool(body.get("manualTrigger", body.get("manual_trigger", True))),
+                        ignore_human_guard=bool(body.get("ignoreHumanGuard", body.get("ignore_human_guard", False))),
                     )
                     self._send_json(200 if res.get("ok") else 400, res, private=True)
                 elif path == "/api/send-sticker":

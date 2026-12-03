@@ -264,6 +264,52 @@ class LocalSQLiteTest(unittest.TestCase):
         self.assertEqual(events[0].msg_id, "m7")
         self.assertEqual(events[0].payload["via"], "sqlcipher_cli")
 
+    def test_multishard_msg_table_autodiscovery_reconfigure_and_unconfigured_health(self):
+        unconfigured = LocalSQLiteReadBackend(None)
+        uh = unconfigured.health()
+        self.assertFalse(uh["available"])
+        self.assertFalse(uh["configured"])
+        self.assertEqual(uh["status"], "unconfigured")
+        self.assertEqual(uh["dbDir"], "")
+
+        # Multi-shard DBs with WeChat-style MSG table & per-DB independent rowid cursors
+        for idx, (dbname, text_val) in enumerate((("msg_0.db", "第一条"), ("msg_1.db", "第二条")), start=1):
+            db_path = self.dir / dbname
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE MSG (MsgSvrID TEXT, StrTalker TEXT, StrContent TEXT, CreateTime INTEGER)")
+            conn.execute(
+                "INSERT INTO MSG(MsgSvrID, StrTalker, StrContent, CreateTime) VALUES (?,?,?,?)",
+                (f"svr_{idx}", f"user_{idx}", text_val, 1733200000 + idx),
+            )
+            conn.commit()
+            conn.close()
+
+        reconf_health = unconfigured.reconfigure(self.dir, table="custom_missing")
+        self.assertTrue(reconf_health["available"])
+        self.assertTrue(reconf_health["configured"])
+        self.assertEqual(reconf_health["status"], "ok")
+
+        first_batch = unconfigured.poll_events(None)
+        self.assertEqual(len(first_batch), 2)
+        self.assertEqual([e.payload["text"] for e in first_batch], ["第一条", "第二条"])
+        # Second poll with no new rows returns empty (per-DB cursors advanced)
+        self.assertEqual(unconfigured.poll_events(None), [])
+
+        # Append a new row to msg_1.db -> only the new row is returned
+        conn2 = sqlite3.connect(str(self.dir / "msg_1.db"))
+        conn2.execute(
+            "INSERT INTO MSG(MsgSvrID, StrTalker, StrContent, CreateTime) VALUES (?,?,?,?)",
+            ("svr_3", "user_2", "第三条", 1733200009),
+        )
+        conn2.commit()
+        conn2.close()
+        second_batch = unconfigured.poll_events(None)
+        self.assertEqual(len(second_batch), 1)
+        self.assertEqual(second_batch[0].payload["text"], "第三条")
+        recent = unconfigured.recent_messages(limit=5)
+        self.assertEqual(recent[0]["text"], "第三条")
+        self.assertEqual(recent[0]["source"], "local_sqlite")
+
 
 class DaemonClientTest(unittest.TestCase):
     def test_cli_args_include_inline_color_and_region(self):
@@ -468,6 +514,53 @@ class RouterTest(unittest.TestCase):
         events = router.poll_events(None)
         self.assertTrue(any(e.kind == "backend_degraded" for e in events))
 
+    def test_multi_message_layer1_batch_and_unconfigured_skip(self):
+        l1_events = [
+            ReadEvent(source="whale_webhook", cursor="1", kind="message", payload={"text": "a"}),
+            ReadEvent(source="whale_webhook", cursor="2", kind="message", payload={"text": "b"}),
+            ReadEvent(source="whale_webhook", cursor="3", kind="message", payload={"text": "c"}),
+        ]
+        router = ReadPlaneRouter()
+        router.register(0, DummyBackend([]), name="wal")
+        router.register(1, DummyBackend(l1_events), name="whale_webhook")
+        router.register(1, LocalSQLiteReadBackend(None), name="local_sqlite")
+        router.register(2, DummyBackend([ReadEvent(source="vision", cursor="4", kind="ocr_line")]), name="vision")
+
+        events = router.poll_events(None)
+        msgs = [e for e in events if not e.control]
+        self.assertEqual([e.cursor for e in msgs], ["1", "2", "3"])
+        self.assertFalse(any(e.kind == "backend_degraded" for e in events))
+
+    def test_poll_control_events_never_drains_layer1_and_per_backend_cursors(self):
+        from wechat_control.read_plane import WhaleWebhookReadBackend
+
+        watcher = DummyBackend([ReadEvent(source="wal_watcher", cursor="wal:1", kind="wal_trigger", control=True)])
+        webhook = WhaleWebhookReadBackend()
+        webhook.enqueue({"account": "user_1", "msg_id": "m1", "text": "第一句"})
+        webhook.enqueue({"account": "user_1", "msg_id": "m2", "text": "第二句"})
+        webhook.enqueue({"account": "user_1", "msg_id": "m3", "text": "第三句"})
+
+        router = ReadPlaneRouter()
+        router.register(0, watcher, name="wal_watcher")
+        router.register(1, webhook, name="whale_webhook")
+
+        # poll_control_events only polls Layer 0 -> must NOT drain Layer 1 queue
+        ctrls = router.poll_control_events(None)
+        self.assertEqual([e.kind for e in ctrls], ["wal_trigger"])
+        self.assertEqual(webhook.health()["pending"], 3)
+
+        # poll_layer1_messages reads all 3 and isolates Layer 1 cursor from Layer 0 wal:1
+        l1_msgs = router.poll_layer1_messages()
+        self.assertEqual([e.msg_id for e in l1_msgs], ["m1", "m2", "m3"])
+        self.assertEqual(router._backend_cursors["wal_watcher"], "wal:1")
+        self.assertEqual(router._backend_cursors["whale_webhook"], "3")
+        self.assertEqual(router.poll_layer1_messages(), [])
+
+        # New message after cursor "3" arrives cleanly
+        webhook.enqueue({"account": "user_1", "msg_id": "m4", "text": "第四句"})
+        next_msgs = router.poll_layer1_messages()
+        self.assertEqual([e.msg_id for e in next_msgs], ["m4"])
+
 
 class WriteFuseTest(unittest.TestCase):
     def test_account_guard_fuse_blocks_then_expires(self):
@@ -481,6 +574,26 @@ class WriteFuseTest(unittest.TestCase):
         self.assertFalse(lease.is_fused)
         token = lease.acquire()
         self.assertTrue(lease.release(token))
+
+    def test_build_default_router_picks_up_engine_binary_path(self):
+        from wechat_control.read_plane import build_default_router, close_shared_daemon_clients
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_bin = Path(tmp) / "Contents" / "MacOS" / "wechat-vision-ax"
+            custom_bin.parent.mkdir(parents=True)
+            custom_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_engine = Mock()
+            fake_engine.binary_path = custom_bin
+            fake_engine.write_lease = None
+            fake_engine.inspector = None
+            try:
+                router = build_default_router(engine=fake_engine, wal_root=Path(tmp))
+                vision_backend = next(b for layer, _, b in router.backends if layer == 2)
+                wal_backend = next(b for layer, _, b in router.backends if layer == 0)
+                self.assertEqual(vision_backend.client.binary_path.resolve(), custom_bin.resolve())
+                self.assertEqual(wal_backend.client.binary_path.resolve(), custom_bin.resolve())
+            finally:
+                close_shared_daemon_clients()
 
 
 if __name__ == "__main__":

@@ -171,6 +171,18 @@ class PrivacyScanGateTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("binary_personal_path", proc.stdout)
 
+    def test_runtime_logs_skipped_by_default_and_scanned_with_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_clean_mini_repo(root)
+            _write(root / "logs" / "audit.jsonl", '{"path": "' + "/Users/" + 'alice/runtime"}\n')
+            proc_default = _run("privacy_scan.py", "--root", str(root), "--no-baseline")
+            self.assertEqual(proc_default.returncode, 0, proc_default.stdout + proc_default.stderr)
+
+            proc_runtime = _run("privacy_scan.py", "--root", str(root), "--no-baseline", "--include-runtime")
+            self.assertEqual(proc_runtime.returncode, 1, proc_runtime.stdout + proc_runtime.stderr)
+            self.assertIn("logs/audit.jsonl", proc_runtime.stdout)
+
 
 class CheckLayersGateTest(unittest.TestCase):
     def test_clean_mini_repo_passes_and_skips_type_checking(self) -> None:
